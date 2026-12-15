@@ -1,0 +1,39 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+
+/* Each colour is light-dark(light, dark); color-scheme below decides which one applies. */
+@theme {
+  --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: light-dark(#f5f8ff, #0b1422);
+  --color-surface: light-dark(#ffffff, #121e30);
+  --color-ink: light-dark(#0b1c30, #e6eefa);
+  --color-muted: light-dark(#54698a, #9db0cb);
+  --color-line: light-dark(#d3dff0, #293b57);
+  --color-tint: light-dark(#eaf1ff, #1a2d49);
+  /* brand and danger-fill sit behind white text; brand-ink and danger are text colours */
+  --color-brand: #1f6feb;
+  --color-brand-hover: #1556bf;
+  --color-brand-ink: light-dark(#1556bf, #8ab8ff);
+  --color-done: light-dark(#0b716c, #5fd4c8);
+  --color-done-tint: light-dark(#dcf5f1, #12363b);
+  --color-danger: light-dark(#b92f48, #ff9dab);
+  --color-danger-fill: #c2344d;
+  --color-danger-tint: light-dark(#fdecef, #3c1d2a);
+}
+
+@layer base {
+  /* No data-theme means "follow the system" */
+  :root { color-scheme: light dark; }
+  [data-theme='light'] { color-scheme: light; }
+  [data-theme='dark'] { color-scheme: dark; }
+
+  body { @apply bg-canvas font-sans text-ink antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  dialog::backdrop { background: rgb(6 14 27 / 0.5); }
+  body:has(dialog[open]) { overflow: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

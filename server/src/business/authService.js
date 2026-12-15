@@ -1,0 +1,59 @@
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { badRequest, forbidden, unauthorized } from './errors.js';
+
+export const SESSION_DAYS = 7;
+// Compared against when the email is unknown, so response time doesn't reveal who has an account.
+const DUMMY_HASH = bcrypt.hashSync('unused', 12);
+
+export function createAuthService({ db, users, userService, secret }) {
+  const publicUser = ({ passwordHash, tokenVersion, ...user }) => user;
+  const sign = (user) =>
+    jwt.sign({ sub: String(user.id), v: user.tokenVersion }, secret, { expiresIn: `${SESSION_DAYS}d` });
+
+  async function session(id) {
+    const user = await users.findCredentials({ id });
+    return { user: publicUser(user), token: sign(user) };
+  }
+
+  return {
+    needsSetup: async () => !(await users.anyExists()),
+
+    /** Creates the first admin. Only possible while there are no users at all. */
+    async setup(input) {
+      const id = await db.transaction(async (tx) => {
+        if (await users.anyExists(tx)) throw forbidden('Setup is already done. Please log in.');
+        return userService.insert({ ...input, role: 'admin' }, tx);
+      });
+      return session(id);
+    },
+
+    async login({ email, password }) {
+      const user = await users.findCredentials({ email });
+      const matches = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
+      if (!user || !matches || !user.active) throw unauthorized('Wrong email or password.');
+      return { user: publicUser(user), token: sign(user) };
+    },
+
+    async authenticate(token) {
+      let payload;
+      try {
+        payload = jwt.verify(token ?? '', secret, { algorithms: ['HS256'] });
+      } catch {
+        throw unauthorized();
+      }
+      const user = await users.findCredentials({ id: Number(payload.sub) });
+      if (!user?.active || user.tokenVersion !== payload.v) throw unauthorized();
+      return publicUser(user);
+    },
+
+    async changePassword(userId, { currentPassword, newPassword }) {
+      const user = await users.findCredentials({ id: userId });
+      if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+        throw badRequest('Your current password is wrong.');
+      }
+      await users.updatePassword(userId, await bcrypt.hash(newPassword, 12));
+      return session(userId);
+    },
+  };
+}
