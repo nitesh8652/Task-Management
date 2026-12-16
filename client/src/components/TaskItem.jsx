@@ -1,9 +1,11 @@
-import { CalendarClock, CircleCheckBig, LoaderCircle, MessageSquareText, Pencil, Send, Trash2 } from 'lucide-react';
+import { CalendarClock, CircleCheckBig, LoaderCircle, MessageSquareText, Pencil, Send } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { formatDateTime } from '../lib/format.js';
+import { personStyle } from '../lib/colors.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { Avatar } from './Avatar.jsx';
-import { ErrorMessage, IconButton } from './ui.jsx';
+import { NameTag } from './NameTag.jsx';
+import { DeleteButton, ErrorMessage, IconButton } from './ui.jsx';
 
 const STATUS = {
   pending: { label: 'Pending', style: 'border-line bg-canvas text-muted' },
@@ -21,14 +23,15 @@ function Person({ label, user, children }) {
     <span className="inline-flex min-w-0 items-center gap-2">
       <Avatar user={user} />
       <span className="min-w-0 break-words">
-        {label} <strong className="font-semibold text-ink">{user.name}</strong>{children}
+        {label} <NameTag user={user} />{children}
       </span>
     </span>
   );
 }
 
-const CARD = 'rounded-lg border border-line bg-surface p-4 sm:px-5';
+const CARD = 'rounded-lg border border-line bg-surface p-2';
 
+/** A task, with its title in the colour of the person who created it. */
 export function TaskItem({ task, showAssignee, className = CARD, onChanged, onEdit, onDelete, onSendNote, onReadNotes }) {
   const { submit, busy, error } = useSubmit(async (status) => {
     await api.patch(`/tasks/${task.id}/status`, { status });
@@ -42,26 +45,24 @@ export function TaskItem({ task, showAssignee, className = CARD, onChanged, onEd
 
   return (
     <li className={className}>
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className={`min-w-0 font-semibold break-words ${done ? 'text-muted' : ''}`}>{task.title}</h2>
-            <StatusBadge status={task.status} />
-          </div>
-          {task.description && (
-            <p className="mt-1 max-w-3xl text-sm break-words whitespace-pre-line text-muted">{task.description}</p>
-          )}
+      <div style={personStyle(task.creator)} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md px-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="min-w-0 font-semibold break-words">{task.title}</h2>
+          <StatusBadge status={task.status} />
         </div>
         {can.readNotes && (
-          <div className="-mt-1.5 -mr-2 flex shrink-0">
+          <div className="-mr-1 flex shrink-0 rounded-md bg-surface">
             <IconButton icon={MessageSquareText} label="Notes on this task" onClick={() => onReadNotes(task)} />
             {can.manage && <IconButton icon={Pencil} label="Edit task" onClick={() => onEdit(task)} />}
-            {can.manage && <IconButton icon={Trash2} label="Delete task" onClick={() => onDelete(task)} />}
+            {can.manage && <DeleteButton label="Delete task" onClick={() => onDelete(task)} />}
           </div>
         )}
       </div>
+      {task.description && (
+        <p className="mt-2 max-w-3xl px-3 text-sm break-words whitespace-pre-line text-muted">{task.description}</p>
+      )}
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t border-line pt-3 text-sm text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-3 pt-3 pb-1 text-sm text-muted">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Person label="Given by" user={task.creator}> on {formatDateTime(task.assignedAt)}</Person>
           {showAssignee && <Person label="For" user={task.assignee} />}
@@ -91,7 +92,7 @@ export function TaskItem({ task, showAssignee, className = CARD, onChanged, onEd
           </div>
         )}
       </div>
-      {error && <div className="mt-3"><ErrorMessage>{error}</ErrorMessage></div>}
+      {error && <div className="mt-2"><ErrorMessage>{error}</ErrorMessage></div>}
     </li>
   );
 }

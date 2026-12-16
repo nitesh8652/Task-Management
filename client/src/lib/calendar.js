@@ -40,6 +40,9 @@ export function step(view, date, direction) {
 const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 const fullDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const eventTime = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit',
+});
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 export const formatWeekday = (d) => weekday.format(d);
@@ -50,6 +53,33 @@ export function formatTitle(view, date) {
   if (view === 'day') return fullDay.format(date);
   const days = daysOf('week', date);
   return shortDay.formatRange(days[0], days[6]);
+}
+
+const asTask = (task) => {
+  const due = new Date(task.dueAt);
+  return { id: `task-${task.id}`, task, start: due, end: due, allDay: false };
+};
+const asEvent = (event) => {
+  const toDate = event.allDay ? parseDay : (value) => new Date(value);
+  return { id: `event-${event.id}`, event, start: toDate(event.start), end: toDate(event.end), allDay: event.allDay };
+};
+/** Tasks and Google events as one kind of item: { id, task or event, start, end, allDay }. */
+export const toItems = (tasks, events) => [...tasks.map(asTask), ...events.map(asEvent)];
+
+/** Groups items by day. An event that lasts several days is in each of them. All-day items come first. */
+export function groupByDay(items, days) {
+  const sorted = [...items].sort((a, b) => b.allDay - a.allDay || a.start - b.start);
+  return new Map(days.map((day) => {
+    const nextDay = addDays(day, 1);
+    return [dayKey(day), sorted.filter(({ start, end }) => start < nextDay && (end > day || start >= day))];
+  }));
+}
+
+/** An item's day and time as text, in the browser's own format. */
+export function formatWhen({ start, end, allDay }) {
+  if (!allDay) return eventTime.formatRange(start, end);
+  const last = addDays(end, -1); // all-day events end on the day after
+  return last > start ? fullDay.formatRange(start, last) : fullDay.format(start);
 }
 
 /** Places overlapping blocks side by side: adds `column` and `columns` to each { start, end }. */

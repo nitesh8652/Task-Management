@@ -4,6 +4,11 @@ import { badRequest } from './errors.js';
 const STATUS_LABEL = { pending: 'Pending', on_progress: 'On progress', completed: 'Completed' };
 const EVENT_MINUTES = 30;
 const MAX_RETRY_SECONDS = 3600;
+const PULL_LOOKBACK_MS = 7 * 86_400_000; // after a restart; Google rejects much older
+const CLOCK_SKEW_MS = 60_000;
+const MAX_TITLE = 160;
+
+const titleOf = (task) => (task.status === 'pending' ? task.title : `[${STATUS_LABEL[task.status]}] ${task.title}`);
 
 /** The event ends at the deadline. `guest` is the email to invite, if any. */
 export function toEvent(task, guest) {
@@ -11,7 +16,7 @@ export function toEvent(task, guest) {
   const start = new Date(end.getTime() - EVENT_MINUTES * 60_000);
   return {
     status: 'confirmed', // restores the event if someone deleted it in Google Calendar
-    summary: task.status === 'pending' ? task.title : `[${STATUS_LABEL[task.status]}] ${task.title}`,
+    summary: titleOf(task),
     description: [task.description, `Given by: ${task.creator.name}`, `Status: ${STATUS_LABEL[task.status]}`]
       .filter(Boolean).join('\n\n'),
     start: { dateTime: start.toISOString() },
@@ -20,8 +25,24 @@ export function toEvent(task, guest) {
   };
 }
 
-export function createCalendarService({ calendar, tasks, google, cipher, log = console }) {
+/** The task's title and due time after someone edited its event in Google, or null if neither changed. */
+export function editsFrom(event, task) {
+  if (event.status === 'cancelled') return null;
+  let { title, dueAt } = task;
+  if (event.summary && event.summary !== titleOf(task)) {
+    title = event.summary.replace(/^\[(Pending|On progress|Completed)\]\s*/, '').trim().slice(0, MAX_TITLE) || title;
+  }
+  // An event changed to all-day has no time, so the task keeps its own.
+  if (event.end?.dateTime && Date.parse(event.end.dateTime) !== new Date(dueAt).getTime()) {
+    dueAt = new Date(event.end.dateTime);
+  }
+  return title === task.title && dueAt === task.dueAt ? null : { title, dueAt };
+}
+
+export function createCalendarService({ db, calendar, tasks, google, cipher, log = console }) {
   const access = new Map(); // user id -> cached Google access token
+  const pulledAt = new Map(); // user id -> when their calendar was last checked for edits
+  const pullErrors = new Map(); // user id -> last logged message, so an expired sign-in is logged once
   let running = null;
   let rerun = false;
 
@@ -74,7 +95,8 @@ export function createCalendarService({ calendar, tasks, google, cipher, log = c
         eventId = eventIdFor(task, owner.userId);
         await calendar.setEvent(task.id, owner.userId, eventId); // saved first, so a retry finds the same event
       }
-      const guest = owner.userId === task.assignee.id ? null : receiver?.email ?? task.assignee.email;
+      let guest = owner.userId === task.assignee.id ? null : receiver?.email ?? task.assignee.email;
+      if (guest?.toLowerCase() === owner.email.toLowerCase()) guest = null; // they share this calendar
       await as(owner, (token) => google.upsertEvent(token, eventId, toEvent(task, guest)));
       await tasks.markSynced(task.id);
     }
@@ -96,6 +118,57 @@ export function createCalendarService({ calendar, tasks, google, cipher, log = c
     }
   }
 
+  /**
+   * Copies edits made in Google (title and time) back to the tasks this person gave.
+   * Only the giver may edit a task, so edits by a receiver are not copied.
+   * Returns how many tasks changed.
+   */
+  async function pull(connection) {
+    const { userId } = connection;
+    const startedAt = Date.now();
+    const since = Math.max((pulledAt.get(userId) ?? 0) - CLOCK_SKEW_MS, startedAt - PULL_LOOKBACK_MS);
+    // Read before asking Google: if a task changes here meanwhile, its revision no longer matches.
+    const sent = new Map((await calendar.sentEvents(userId)).map((row) => [row.eventId, row]));
+    let changed = 0;
+    if (sent.size) {
+      const events = await as(connection, (token) =>
+        google.listEvents(token, { updatedMin: new Date(since).toISOString(), singleEvents: false }));
+      for (const event of events) {
+        const row = sent.get(event.id);
+        if (!row) continue;
+        changed += await db.transaction(async (tx) => {
+          const task = await tasks.findById(row.taskId, tx);
+          const edits = task?.creator.id === userId && editsFrom(event, task);
+          if (!edits || !(await calendar.isUnchanged(row, tx))) return 0;
+          await tasks.update(task.id, { description: task.description, ...edits }, tx);
+          return 1;
+        });
+      }
+    }
+    pulledAt.set(userId, startedAt);
+    pullErrors.delete(userId);
+    return changed;
+  }
+
+  /** Checks everyone's calendar. Never rejects. */
+  async function pullAll() {
+    if (!google.isConfigured) return;
+    try {
+      for (const connection of await calendar.activeConnections()) {
+        try {
+          await pull(connection);
+        } catch (err) {
+          if (pullErrors.get(connection.userId) !== err.message) {
+            log.error(`Reading Google Calendar failed for user ${connection.userId}: ${err.message}`);
+          }
+          pullErrors.set(connection.userId, err.message);
+        }
+      }
+    } catch (err) {
+      log.error(`Reading Google Calendar failed: ${err.message}`);
+    }
+  }
+
   /** Sends waiting changes now. Never rejects; one run at a time. */
   function sync() {
     if (running) {
@@ -114,6 +187,10 @@ export function createCalendarService({ calendar, tasks, google, cipher, log = c
 
   return {
     sync,
+    as,
+    activeConnection,
+    pull,
+    pullAll,
     kick: () => void sync(),
     enqueue: (taskId, tx) => calendar.enqueue(taskId, tx),
 
@@ -140,6 +217,7 @@ export function createCalendarService({ calendar, tasks, google, cipher, log = c
         throw badRequest('Google did not grant calendar access. Try again and allow it.');
       }
       access.delete(actor.id);
+      pulledAt.delete(actor.id);
       await calendar.saveConnection({ userId: actor.id, email, refreshToken: cipher.encrypt(refreshToken) });
       await calendar.enqueueOpenTasks(actor.id);
       sync();

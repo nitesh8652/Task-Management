@@ -11,6 +11,11 @@ export function createCalendarRepository(db) {
       const [row] = await db.query(`${CONNECTION} WHERE g.user_id = ?`, [userId]);
       return toConnection(row);
     },
+    async activeConnections() {
+      return (await db.query(`${CONNECTION} WHERE u.active`)).map(toConnection);
+    },
+    /** Who uses which Google account. Several people may share one. */
+    googleAccounts: () => db.query('SELECT user_id AS userId, email FROM tm_google_connections'),
     saveConnection({ userId, email, refreshToken }) {
       return db.query('REPLACE INTO tm_google_connections (user_id, email, refresh_token) VALUES (?, ?, ?)',
         [userId, email, refreshToken]);
@@ -34,6 +39,23 @@ export function createCalendarRepository(db) {
         `INSERT INTO tm_calendar_sync (task_id)
          SELECT id FROM tm_tasks WHERE status <> 'completed' AND (created_by = ? OR assigned_to = ?)
          ON DUPLICATE KEY UPDATE ${MARK_PENDING}`, [userId, userId]);
+    },
+    /** Events in this person's calendar that already show a task's newest state. */
+    sentEvents: (ownerId) => db.query(
+      `SELECT task_id AS taskId, event_id AS eventId, revision FROM tm_calendar_sync
+       WHERE owner_id = ? AND event_id IS NOT NULL AND NOT pending`, [ownerId]),
+    /** False once the task changed here after `revision`, or its event moved to another calendar. */
+    async isUnchanged({ taskId, eventId, revision }, tx) {
+      const rows = await db.query(
+        `SELECT 1 FROM tm_calendar_sync
+         WHERE task_id = ? AND event_id = ? AND revision = ? AND NOT pending FOR UPDATE`, [taskId, eventId, revision], tx);
+      return rows.length > 0;
+    },
+    /** Which of these Google events belong to a task. An invited person's copy has the same id. */
+    async taskEventIds(eventIds) {
+      if (!eventIds.length) return new Set();
+      const rows = await db.query('SELECT event_id AS id FROM tm_calendar_sync WHERE event_id IN (?)', [eventIds]);
+      return new Set(rows.map((r) => r.id));
     },
     nextJobs: (limit) => db.query(
       `SELECT task_id AS taskId, owner_id AS ownerId, event_id AS eventId, revision, attempts FROM tm_calendar_sync

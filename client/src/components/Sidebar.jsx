@@ -1,9 +1,11 @@
 import { CalendarDays, ChevronsUpDown, Inbox, KeyRound, LayoutList, ListChecks, LogOut, Menu, NotebookPen, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { colorOf } from '../lib/colors.js';
 import { useSession } from '../lib/session.js';
 import { Avatar } from './Avatar.jsx';
 import { ChangePassword } from './ChangePassword.jsx';
+import { NameTag } from './NameTag.jsx';
 import { ThemeSwitch } from './ThemeSwitch.jsx';
 import { IconButton } from './ui.jsx';
 
@@ -75,6 +77,7 @@ function UserMenu() {
     <div ref={ref} className="relative">
       {open && (
         <div className="absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg border border-line bg-surface p-1.5 shadow-lg">
+          <p className="px-3 py-2 text-xs text-muted">Your colour: {colorOf(user).label}</p>
           <button type="button" className={item} onClick={() => { setOpen(false); setChangingPassword(true); }}>
             <KeyRound className="size-4 text-muted" aria-hidden /> Change password
           </button>
@@ -91,8 +94,8 @@ function UserMenu() {
       >
         <Avatar user={user} className="size-9" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{user.name}</span>
-          <span className="block truncate text-xs text-muted">{user.email}</span>
+          <NameTag user={user} className="inline-block max-w-full truncate align-top text-sm" />
+          <span className="mt-0.5 block truncate text-xs text-muted">{user.email}</span>
         </span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
       </button>

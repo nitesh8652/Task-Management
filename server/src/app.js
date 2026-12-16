@@ -16,6 +16,7 @@ import { createUserService } from './business/userService.js';
 import { createTaskService } from './business/taskService.js';
 import { createNoteService } from './business/noteService.js';
 import { createCalendarService } from './business/calendarService.js';
+import { createEventService } from './business/eventService.js';
 import { createSessionCookie } from './presentation/middleware/auth.js';
 import { errorHandler } from './presentation/middleware/errorHandler.js';
 import { createAuthController } from './presentation/controllers/authController.js';
@@ -44,8 +45,9 @@ export function createApp(config, { fetch } = {}) {
   const userService = createUserService({ users });
   const authService = createAuthService({ db, users, userService, secret: config.secret });
   const calendarService = createCalendarService({
-    calendar, tasks, google, cipher: createTokenCipher(config.secret),
+    db, calendar, tasks, google, cipher: createTokenCipher(config.secret),
   });
+  const eventService = createEventService({ calendar, users, google, calendarService });
   const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService });
   const noteService = createNoteService({ personalNotes, taskNotes });
 
@@ -53,8 +55,8 @@ export function createApp(config, { fetch } = {}) {
   const app = express();
   app.use(helmet({
     contentSecurityPolicy: {
-      // Avatars are data: images. Only force https when the app is served over it.
-      directives: { 'img-src': ["'self'", 'data:'], 'upgrade-insecure-requests': config.secureCookies ? [] : null },
+      // Only force https when the app is served over it.
+      directives: { 'upgrade-insecure-requests': config.secureCookies ? [] : null },
     },
     strictTransportSecurity: config.secureCookies,
   }));
@@ -67,7 +69,7 @@ export function createApp(config, { fetch } = {}) {
     tasks: createTaskController({ taskService }),
     notes: createNoteController({ noteService }),
     calendar: createCalendarController({
-      calendarService, appUrl: config.appUrl, secureCookies: config.secureCookies,
+      calendarService, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
     }),
   }));
   if (existsSync(clientDist)) {

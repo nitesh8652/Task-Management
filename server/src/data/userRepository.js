@@ -1,4 +1,11 @@
-const COLUMNS = `id, name, email, role, avatar_seed AS avatarSeed, active, created_at AS createdAt`;
+/**
+ * SQL for a person's place in the list of everyone who ever joined; the client turns it into their colour.
+ * It never changes and nobody shares it, because people are deactivated, never deleted.
+ */
+export const colorIndex = (table) => `(SELECT COUNT(*) FROM tm_users earlier WHERE earlier.id < ${table}.id)`;
+
+const COLUMNS = `id, name, email, role, avatar_seed AS avatarSeed, active, created_at AS createdAt,
+  ${colorIndex('tm_users')} AS colorIndex`;
 const toUser = (row) => row && { ...row, active: Boolean(row.active) };
 
 export function createUserRepository(db) {

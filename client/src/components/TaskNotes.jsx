@@ -1,6 +1,7 @@
 import { formatDateTime } from '../lib/format.js';
 import { useLoad } from '../lib/useLoad.js';
 import { Avatar } from './Avatar.jsx';
+import { NameTag } from './NameTag.jsx';
 import { ErrorMessage, Loading, Modal } from './ui.jsx';
 
 export function TaskNotes({ task, onClose }) {
@@ -16,7 +17,7 @@ export function TaskNotes({ task, onClose }) {
             <Avatar user={note.sender} className="size-8" />
             <div className="min-w-0">
               <p className="text-sm text-muted">
-                <strong className="font-semibold text-ink">{note.sender.name}</strong>, {formatDateTime(note.createdAt)}
+                <NameTag user={note.sender} />, {formatDateTime(note.createdAt)}
               </p>
               <p className="mt-1 text-sm break-words whitespace-pre-line">{note.body}</p>
             </div>

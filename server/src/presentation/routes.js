@@ -49,6 +49,12 @@ export function createRoutes({ auth, users, tasks, notes, calendar, authService 
   router.get('/google/callback', calendar.callback);
   router.post('/google/disconnect', calendar.disconnect);
 
+  router.get('/google/events', calendar.listEvents);
+  router.post('/google/events', calendar.createEvent);
+  router.patch('/google/events/:id', calendar.updateEvent);
+  router.post('/google/events/:id/response', calendar.respond);
+  router.delete('/google/events/:id', calendar.removeEvent);
+
   router.use(() => { throw notFound(); });
   return router;
 }

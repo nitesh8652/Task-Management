@@ -24,6 +24,10 @@ npm run dev
 Open http://localhost:5173. The first visit asks you to create the admin account.
 The admin then adds everyone else under **Team**.
 
+Everyone gets their own PANTONE colour automatically, shown in **Team** and in the menu under their name.
+Names appear in their own colour, and tasks and events in the colour of the person who created them.
+There are 24 colours (`client/src/lib/colors.js`); after 24 people they start over.
+
 On another computer, copy `.env.example` to `.env` and fill it in first.
 
 To run the built version instead: set `APP_URL=http://localhost:4000` in `.env`, then
@@ -48,6 +52,19 @@ Each task is one event that ends at the due time:
 
 Creating, editing, changing status, reassigning or deleting a task updates the event. If Google is
 unreachable, changes wait in the `tm_calendar_sync` table and are retried.
+
+It also works the other way:
+
+- The events in your Google account (its main calendar) show in **Calendar**, only to people who connected that
+  same account. They are read live and never stored. You can add, edit, move and delete them there, with guests,
+  a Google Meet link and repeats.
+- Several people can connect the same Google account. Each event made in this app remembers who made it, and the
+  **Categories** checkboxes show only yours or everyone's. For events made in Google itself with a shared account,
+  nobody can tell who made them, so they only show under "Events created by all".
+- The calendar shows today and later. Older tasks stay in the task lists.
+- If the person who gave a task changes the title or time of its event in Google, the task changes too, within
+  a minute. Other edits to a task's event (guests, description) are overwritten the next time the task changes,
+  and deleting the event does not delete the task.
 
 The `localhost` addresses only work on the computer that runs the app. Before people can connect from other
 computers, the app needs its own `https://` address: set `APP_URL` and `GOOGLE_REDIRECT_URI` to it, and add

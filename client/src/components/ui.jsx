@@ -1,4 +1,4 @@
-import { CircleAlert, LoaderCircle, X } from 'lucide-react';
+import { CircleAlert, LoaderCircle, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 
 const BUTTON = {
@@ -31,6 +31,21 @@ export function IconButton({ icon: Icon, label, className = '', ...props }) {
       {...props}
     >
       <Icon className="size-4.5" aria-hidden />
+    </button>
+  );
+}
+
+/** Opens a delete confirmation. `label` says what is deleted. */
+export function DeleteButton({ label, ...props }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold text-danger transition-colors hover:bg-danger-tint"
+      {...props}
+    >
+      <Trash2 className="size-4" aria-hidden />Delete
     </button>
   );
 }

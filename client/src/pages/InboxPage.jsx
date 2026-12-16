@@ -1,13 +1,16 @@
 import { Inbox } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Avatar } from '../components/Avatar.jsx';
+import { NameTag } from '../components/NameTag.jsx';
 import { Empty, ErrorMessage, Loading, PageHeader } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { formatDateTime } from '../lib/format.js';
+import { useSession } from '../lib/session.js';
 import { useLoad } from '../lib/useLoad.js';
 
 /** Notes that people sent about tasks I gave them. */
 export default function InboxPage({ onRead }) {
+  const { user } = useSession();
   const { data, error, reload } = useLoad('/inbox');
   const markedUpTo = useRef(0);
 
@@ -34,8 +37,8 @@ export default function InboxPage({ onRead }) {
               <Avatar user={note.sender} className="size-9" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm break-words text-muted">
-                  <strong className="font-semibold text-ink">{note.sender.name}</strong> about{' '}
-                  <strong className="font-semibold text-ink">{note.task.title}</strong>
+                  <NameTag user={note.sender} /> about{' '}
+                  <NameTag user={user}>{note.task.title}</NameTag>
                 </p>
                 <p className="mt-1.5 break-words whitespace-pre-line">{note.body}</p>
                 <p className="mt-2 text-sm text-muted">{formatDateTime(note.createdAt)}</p>

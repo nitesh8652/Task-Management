@@ -1,3 +1,5 @@
+import { colorIndex } from './userRepository.js';
+
 const JOINS = `
   FROM tm_tasks t
   JOIN tm_users c ON c.id = t.created_by
@@ -7,7 +9,9 @@ const SELECT = `
          t.completed_at AS completedAt, t.google_event_id AS googleEventId,
          t.calendar_synced_at AS calendarSyncedAt,
          c.id AS creatorId, c.name AS creatorName, c.avatar_seed AS creatorAvatar,
-         a.id AS assigneeId, a.name AS assigneeName, a.avatar_seed AS assigneeAvatar, a.email AS assigneeEmail
+         ${colorIndex('c')} AS creatorColor,
+         a.id AS assigneeId, a.name AS assigneeName, a.avatar_seed AS assigneeAvatar, a.email AS assigneeEmail,
+         ${colorIndex('a')} AS assigneeColor
   ${JOINS}`;
 
 const toTask = (r) => r && {
@@ -20,16 +24,19 @@ const toTask = (r) => r && {
   completedAt: r.completedAt,
   googleEventId: r.googleEventId,
   calendarSyncedAt: r.calendarSyncedAt,
-  creator: { id: r.creatorId, name: r.creatorName, avatarSeed: r.creatorAvatar },
-  assignee: { id: r.assigneeId, name: r.assigneeName, avatarSeed: r.assigneeAvatar, email: r.assigneeEmail },
+  creator: { id: r.creatorId, name: r.creatorName, avatarSeed: r.creatorAvatar, colorIndex: r.creatorColor },
+  assignee: {
+    id: r.assigneeId, name: r.assigneeName, avatarSeed: r.assigneeAvatar, colorIndex: r.assigneeColor, email: r.assigneeEmail,
+  },
 };
 
-function where({ assignedTo, createdBy, search, status, from, to }) {
+function where({ assignedTo, createdBy, involving, search, status, from, to }) {
   const clauses = [];
   const params = [];
   const add = (sql, ...values) => { clauses.push(sql); params.push(...values); };
   if (assignedTo) add('t.assigned_to = ?', assignedTo);
   if (createdBy) add('t.created_by = ?', createdBy);
+  if (involving) add('(t.assigned_to = ? OR t.created_by = ?)', involving, involving);
   if (status) add('t.status = ?', status);
   if (from) add('t.due_at >= ?', from);
   if (to) add('t.due_at < ?', to);

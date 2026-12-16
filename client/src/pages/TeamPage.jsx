@@ -1,8 +1,10 @@
 import { Pencil, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar } from '../components/Avatar.jsx';
+import { NameTag } from '../components/NameTag.jsx';
 import { Button, ErrorMessage, Field, IconButton, Loading, Modal, ModalActions, PageHeader } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
+import { colorOf } from '../lib/colors.js';
 import { useSession } from '../lib/session.js';
 import { useLoad } from '../lib/useLoad.js';
 import { useSubmit } from '../lib/useSubmit.js';
@@ -75,8 +77,9 @@ export default function TeamPage() {
             <li key={person.id} className="flex items-center gap-3 p-4">
               <Avatar user={person} className={`size-10 ${person.active ? '' : 'opacity-40 grayscale'}`} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{person.name}{person.id === user.id && ' (me)'}</p>
-                <p className="truncate text-sm text-muted">{person.email}</p>
+                <p className="font-semibold"><NameTag user={person} />{person.id === user.id && ' (me)'}</p>
+                <p className="mt-1 truncate text-sm text-muted">{person.email}</p>
+                <p className="truncate text-xs text-muted">{colorOf(person).label}</p>
               </div>
               <span className={`text-sm ${person.active ? 'text-muted' : 'text-danger'}`}>
                 {!person.active ? 'Deactivated' : person.role === 'admin' ? 'Admin' : 'Employee'}

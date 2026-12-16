@@ -1,12 +1,26 @@
 import { randomBytes } from 'node:crypto';
 import { AppError } from '../../business/errors.js';
+import { schemas } from '../validation.js';
 
 const STATE_COOKIE = 'google_state';
 
-export function createCalendarController({ calendarService, appUrl, secureCookies }) {
+export function createCalendarController({ calendarService, eventService, appUrl, secureCookies }) {
   const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/api/google' };
   const back = (res, params) => res.redirect(`${appUrl}/calendar?${new URLSearchParams(params)}`);
+  const eventId = (req) => schemas.eventId.parse(req.params.id);
   return {
+    listEvents: async (req, res) => res.json(await eventService.list(req.user, schemas.dateRange.parse(req.query))),
+    createEvent: async (req, res) =>
+      res.status(201).json(await eventService.create(req.user, schemas.event.parse(req.body))),
+    updateEvent: async (req, res) =>
+      res.json(await eventService.update(req.user, eventId(req), schemas.eventChanges.parse(req.body))),
+    respond: async (req, res) =>
+      res.json(await eventService.respond(req.user, eventId(req), schemas.eventResponse.parse(req.body).response)),
+    removeEvent: async (req, res) => {
+      await eventService.remove(req.user, eventId(req));
+      res.status(204).end();
+    },
+
     status: async (req, res) => res.json(await calendarService.status(req.user)),
 
     /** Sends the user to Google's consent page. */

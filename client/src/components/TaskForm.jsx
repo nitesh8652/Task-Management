@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
+import { personStyle } from '../lib/colors.js';
 import { toLocalInput } from '../lib/format.js';
 import { useSession } from '../lib/session.js';
 import { useLoad } from '../lib/useLoad.js';
 import { useSubmit } from '../lib/useSubmit.js';
+import { NameTag } from './NameTag.jsx';
 import { Button, ErrorMessage, Field, Modal, ModalActions } from './ui.jsx';
 
 function tomorrowEvening() {
@@ -13,8 +15,8 @@ function tomorrowEvening() {
   return d;
 }
 
-/** `dueAt` is a time picked in the calendar; such a task starts out as your own. */
-export function TaskForm({ task, dueAt, onClose, onSaved }) {
+/** `dueAt` is a time picked in the calendar; such a task starts out as your own. `header` goes above the fields. */
+export function TaskForm({ task, dueAt, header, onClose, onSaved }) {
   const { user } = useSession();
   const people = useLoad('/users');
   const [form, setForm] = useState(() => ({
@@ -32,16 +34,20 @@ export function TaskForm({ task, dueAt, onClose, onSaved }) {
   // Keep the current receiver selectable even if their account was deactivated.
   const options = (people.data ?? []).filter((p) => p.active);
   if (task && !options.some((p) => p.id === task.assignee.id)) options.unshift(task.assignee);
+  const creator = task?.creator ?? user;
+  const receiver = options.find((p) => String(p.id) === form.assignedTo);
 
   return (
     <Modal title={task ? 'Edit task' : 'New task'} onClose={onClose}>
+      {header}
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <Field label="Title" required maxLength={160} value={form.title} onChange={set('title')} />
+        <p className="text-sm text-muted">Created by <NameTag user={creator} /></p>
+        <Field label="Title" style={personStyle(creator)} required maxLength={160} value={form.title} onChange={set('title')} />
         <Field label="Details" as="textarea" rows={4} maxLength={5000} value={form.description} onChange={set('description')} />
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Give to" as="select" required value={form.assignedTo} onChange={set('assignedTo')}>
-            <option value="" disabled>Choose a person</option>
-            {options.map((p) => <option key={p.id} value={p.id}>{p.name}{p.id === user.id ? ' (me)' : ''}</option>)}
+          <Field label="Give to" as="select" style={personStyle(receiver)} required value={form.assignedTo} onChange={set('assignedTo')}>
+            <option value="" disabled className="bg-surface text-muted">Choose a person</option>
+            {options.map((p) => <option key={p.id} value={p.id} style={personStyle(p)}>{p.name}{p.id === user.id ? ' (me)' : ''}</option>)}
           </Field>
           <Field label="Due" type="datetime-local" required value={form.dueAt} onChange={set('dueAt')} />
         </div>

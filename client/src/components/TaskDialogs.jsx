@@ -11,8 +11,9 @@ import { Modal } from './ui.jsx';
 /**
  * The pop-ups for working on a task, shared by the task list and the calendar.
  * dialog: null or { type: 'view' | 'form' | 'send' | 'notes' | 'delete', task, dueAt }
+ * formHeader: shown above the fields of a new task.
  */
-export function TaskDialogs({ dialog, onOpen, onClose, onDone, onChanged }) {
+export function TaskDialogs({ dialog, formHeader, onOpen, onClose, onDone, onChanged }) {
   if (!dialog) return null;
   const { type, task, dueAt } = dialog;
   const open = (next) => (t) => onOpen({ type: next, task: t });
@@ -29,7 +30,7 @@ export function TaskDialogs({ dialog, onOpen, onClose, onDone, onChanged }) {
   }
   if (type === 'form') {
     return (
-      <TaskForm task={task} dueAt={dueAt} onClose={onClose}
+      <TaskForm task={task} dueAt={dueAt} header={!task && formHeader} onClose={onClose}
         onSaved={(saved) => onDone(task ? 'Task saved' : `Task given to ${saved.assignee.name}`)} />
     );
   }

@@ -28,20 +28,35 @@ async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
   const email = headers.Authorization.slice('Bearer at:'.length);
   if (hostname === 'openidconnect.googleapis.com') return reply(200, { email });
   if (down.has(email)) return reply(503, { error: { message: 'down' } });
-  assert.equal(searchParams.get('sendUpdates'), 'all');
+  if (method !== 'GET') assert.equal(searchParams.get('sendUpdates'), 'all');
   const events = eventsOf(email);
   const id = pathname.split('/events/')[1];
   googleCalls.push(`${method} ${email}`);
+  const save = ({ conferenceData, ...event }) => {
+    if (conferenceData !== undefined) {
+      assert.equal(searchParams.get('conferenceDataVersion'), '1');
+      event.hangoutLink = conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined;
+    }
+    events.set(event.id, { creator: { email, self: true }, organizer: { email, self: true }, ...event, updated: new Date().toISOString() });
+    return reply(200, events.get(event.id));
+  };
   if (method === 'POST') {
-    const event = JSON.parse(body);
+    const event = { id: `made${events.size}`, ...JSON.parse(body) };
     assert.match(event.id, /^[a-v0-9]{5,1024}$/);
-    events.set(event.id, event);
-    return reply(200, event);
+    return save(event);
+  }
+  if (method === 'GET' && !id) {
+    const { updatedMin, timeMin, timeMax, pageToken = 0 } = Object.fromEntries(searchParams);
+    const found = [...events.values()].filter((e) => (!updatedMin || e.updated >= updatedMin)
+      && (!timeMin || (new Date(e.end.dateTime ?? e.end.date) > new Date(timeMin)
+        && new Date(e.start.dateTime ?? e.start.date) < new Date(timeMax))));
+    const next = Number(pageToken) + 1; // one event per page, so paging is always tested
+    return reply(200, { items: found.slice(next - 1, next), nextPageToken: next < found.length ? String(next) : undefined });
   }
   if (!events.has(id)) return reply(404, { error: { message: 'Not Found' } });
+  if (method === 'GET') return reply(200, events.get(id));
   if (method === 'DELETE') { events.delete(id); return reply(204); }
-  events.set(id, { ...events.get(id), ...JSON.parse(body) });
-  return reply(200, events.get(id));
+  return save({ ...events.get(id), ...JSON.parse(body) });
 }
 
 let server; let base; let ctx;
@@ -134,6 +149,21 @@ test('any employee gives a task; it shows who gave it and when', async () => {
   assert.equal((await admin('GET', '/tasks?search=1%25r')).body.items.length, 0, '% is matched literally');
   assert.equal((await asha('POST', '/tasks', { title: '', dueAt: due, assignedTo: ids.ben })).status, 400);
   assert.equal((await asha('POST', '/tasks', { title: 'x', dueAt: due, assignedTo: 9999 })).status, 400);
+});
+
+test('each person has their own colour, the same one everywhere', async () => {
+  // Adding "Dup" failed and used up an id; that must not change or repeat anyone's colour.
+  const { body: late } = await admin('POST', '/users', { name: 'Late', email: 'late@gmail.com', password });
+  assert.equal(late.colorIndex, 3);
+  const team = (await admin('GET', '/users')).body;
+  assert.equal(new Set(team.map((p) => p.colorIndex)).size, team.length);
+  assert.equal((await ben('GET', '/auth/me')).body.user.colorIndex, 2);
+  const [task] = (await ben('GET', '/tasks?scope=mine')).body.items;
+  assert.deepEqual([task.creator.colorIndex, task.assignee.colorIndex], [1, 2]);
+  // Deactivated people keep their place.
+  await admin('PATCH', `/users/${late.id}`, { active: false });
+  const { body: next } = await admin('POST', '/users', { name: 'Next', email: 'next@gmail.com', password });
+  assert.equal(next.colorIndex, 4);
 });
 
 test('the calendar lists tasks by due date', async () => {
@@ -265,6 +295,153 @@ test('calendar events follow edits, hand-overs, outages and deletes', async () =
   await ctx.calendarService.sync();
   assert.equal(eventsOf('ben.cal@gmail.com').size, 0);
   assert.equal((await ctx.db.query('SELECT * FROM tm_calendar_sync')).length, 0);
+});
+
+const january = 'from=2027-01-01T00:00:00.000Z&to=2027-02-01T00:00:00.000Z';
+const googleEvents = async (person) => (await person('GET', `/google/events?${january}`)).body;
+const lesson = { allDay: false, start: '2027-01-12T09:00:00.000Z', end: '2027-01-12T10:00:00.000Z', timeZone: 'Asia/Kolkata' };
+
+test('events made in Google show for their owner only, next to tasks', async () => {
+  const bens = eventsOf('ben.cal@gmail.com');
+  const self = { organizer: { self: true } };
+  bens.set('meeting', { id: 'meeting', summary: 'Dentist', ...self, start: { dateTime: lesson.start }, end: { dateTime: lesson.end } });
+  bens.set('holiday', { id: 'holiday', summary: 'Trip', ...self, start: { date: '2027-01-20' }, end: { date: '2027-01-22' } });
+  bens.set('later', { id: 'later', summary: 'Later', ...self, start: { date: '2027-03-01' }, end: { date: '2027-03-02' } });
+  const given = await asha('POST', '/tasks', { title: 'Joint task', description: 'Keep me', dueAt: due, assignedTo: ids.ben });
+  ids.joint = given.body.id;
+  await ctx.calendarService.sync();
+  const [taskEvent] = eventsOf('asha.cal@gmail.com').values();
+  bens.set(taskEvent.id, { ...taskEvent, organizer: { email: 'asha.cal@gmail.com' } }); // the invited copy
+
+  const { connected, events } = await googleEvents(ben);
+  assert.equal(connected, true);
+  assert.deepEqual(events.map((e) => e.title), ['Dentist', 'Trip'], 'without the task, which the calendar shows itself');
+  assert.deepEqual([events[1].allDay, events[1].start, events[1].end], [true, '2027-01-20', '2027-01-22']);
+  assert.deepEqual((await googleEvents(asha)).events, []);
+  assert.deepEqual(await googleEvents(admin), { connected: false, events: [], tasksChanged: false });
+  assert.equal((await anon('GET', `/google/events?${january}`)).status, 401);
+  assert.equal((await admin('POST', '/google/events', { title: 'x', time: lesson })).status, 400);
+  assert.equal((await ben('GET', `/tasks/calendar?${january}&scope=involved`)).body.length, 1);
+  assert.equal((await asha('GET', `/tasks/calendar?${january}&scope=involved`)).body.length, 1);
+  assert.equal((await admin('GET', `/tasks/calendar?${january}&scope=involved`)).body.length, 0);
+});
+
+test('events can have guests and a Meet link, and can be changed and deleted', async () => {
+  const made = await asha('POST', '/google/events', {
+    title: 'Planning', time: lesson, guests: ['Ben@gmail.com', 'ben@gmail.com', 'x@y.com'], meet: true, repeat: 'weekly',
+  });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.meetLink, 'https://meet.google.com/abc-defg-hij');
+  assert.deepEqual(made.body.guests.map((g) => g.email), ['ben@gmail.com', 'x@y.com']);
+  const stored = eventsOf('asha.cal@gmail.com').get(made.body.id);
+  assert.deepEqual(stored.recurrence, ['RRULE:FREQ=WEEKLY']);
+  assert.equal(stored.start.timeZone, 'Asia/Kolkata');
+
+  stored.attendees[0].responseStatus = 'accepted';
+  const path = `/google/events/${made.body.id}`;
+  const edited = await asha('PATCH', path, {
+    guests: ['ben@gmail.com', 'new@y.com'], time: { allDay: true, start: '2027-01-12', end: '2027-01-13' },
+  });
+  assert.deepEqual(edited.body.guests.map((g) => [g.email, g.response]),
+    [['ben@gmail.com', 'accepted'], ['new@y.com', undefined]], 'answers are kept');
+  assert.equal(edited.body.allDay, true);
+  assert.equal(eventsOf('asha.cal@gmail.com').get(made.body.id).start.dateTime, null);
+  assert.equal(edited.body.title, 'Planning');
+  assert.ok(edited.body.meetLink);
+  assert.equal((await asha('PATCH', path, { meet: false })).body.meetLink, null);
+
+  assert.equal((await asha('POST', '/google/events', { title: 'x', time: { ...lesson, end: lesson.start } })).status, 400);
+  assert.equal((await asha('POST', '/google/events', { title: 'x', time: { ...lesson, timeZone: 'Mars' } })).status, 400);
+  assert.equal((await asha('POST', '/google/events', { title: 'x', time: lesson, guests: ['nope'] })).status, 400);
+  assert.equal((await asha('DELETE', path)).status, 204);
+  assert.equal((await asha('DELETE', path)).status, 404);
+});
+
+test('a guest can answer an invitation but not change the event', async () => {
+  eventsOf('ben.cal@gmail.com').set('invite', {
+    id: 'invite', summary: 'Party', organizer: { email: 'z@z.com' }, start: { dateTime: lesson.start }, end: { dateTime: lesson.end },
+    attendees: [{ email: 'z@z.com', organizer: true, responseStatus: 'accepted' }, { email: 'ben.cal@gmail.com', self: true, responseStatus: 'needsAction' }],
+  });
+  const answer = await ben('POST', '/google/events/invite/response', { response: 'tentative' });
+  assert.equal(answer.body.myResponse, 'tentative');
+  assert.equal(answer.body.guests[0].response, 'accepted');
+  assert.equal(answer.body.canEdit, false);
+  assert.equal((await ben('PATCH', '/google/events/invite', { title: 'Mine' })).status, 403);
+  assert.equal((await ben('DELETE', '/google/events/invite')).status, 403);
+  down.add('ben.cal@gmail.com');
+  assert.equal((await ben('GET', `/google/events?${january}`)).status, 502);
+  down.clear();
+});
+
+test('a task follows edits that its giver makes in Google', async () => {
+  const load = async () => (await asha('GET', `/tasks/calendar?${january}&scope=given`)).body.find((t) => t.id === ids.joint);
+  const [event] = eventsOf('asha.cal@gmail.com').values();
+  const editInGoogle = (changes) => Object.assign(event, changes, { updated: new Date().toISOString() });
+  eventsOf('asha.cal@gmail.com').set(event.id, event);
+
+  editInGoogle({ summary: 'Renamed', end: { dateTime: '2027-01-15T18:00:00+05:30' } });
+  assert.equal((await googleEvents(asha)).tasksChanged, true);
+  assert.equal((await load()).title, 'Renamed');
+  assert.equal((await load()).dueAt, '2027-01-15T12:30:00.000Z');
+  assert.equal((await load()).description, 'Keep me');
+  assert.equal((await googleEvents(asha)).tasksChanged, false, 'nothing new');
+
+  // The status in front of the title is ours, not part of the title.
+  await ben('PATCH', `/tasks/${ids.joint}/status`, { status: 'on_progress' });
+  await ctx.calendarService.sync();
+  assert.equal((await googleEvents(asha)).tasksChanged, false);
+  Object.assign(event, eventsOf('asha.cal@gmail.com').get(event.id));
+  eventsOf('asha.cal@gmail.com').set(event.id, event);
+  editInGoogle({ summary: '[On progress] Renamed again' });
+  await ctx.calendarService.pullAll();
+  assert.equal((await load()).title, 'Renamed again');
+
+  // A change here that is still waiting to be sent wins over an older edit in Google.
+  down.add('asha.cal@gmail.com');
+  const edit = { title: 'From the app', description: '', dueAt: due, assignedTo: ids.ben };
+  await asha('PUT', `/tasks/${ids.joint}`, edit);
+  await ctx.calendarService.sync();
+  down.clear();
+  editInGoogle({ summary: 'Older' });
+  await ctx.calendarService.pullAll();
+  assert.equal((await load()).title, 'From the app');
+
+  // The receiver's copy cannot change the task.
+  Object.assign(eventsOf('ben.cal@gmail.com').get(event.id), { summary: 'By Ben', updated: new Date().toISOString() });
+  await googleEvents(ben);
+  assert.equal((await load()).title, 'From the app');
+});
+
+test('people who share a Google account see who created each event', async () => {
+  const shared = 'office@gmail.com';
+  await connectGoogle(asha, shared);
+  const alone = await asha('POST', '/google/events', { title: 'By Asha', time: lesson });
+  assert.deepEqual(alone.body.creator, { name: 'Asha', colorIndex: 1, isMe: true });
+  eventsOf(shared).set('direct', {
+    id: 'direct', summary: 'Made in Google', creator: { email: shared, self: true }, organizer: { self: true },
+    start: { dateTime: lesson.start }, end: { dateTime: lesson.end },
+  });
+  eventsOf(shared).set('outside', {
+    id: 'outside', summary: 'From outside', creator: { email: 'z@z.com' }, organizer: { email: 'z@z.com' },
+    start: { dateTime: lesson.start }, end: { dateTime: lesson.end }, extendedProperties: { shared: { taskAppUserId: String(ids.ben) } },
+  });
+  const creators = async (person) => Object.fromEntries((await googleEvents(person)).events.map((e) => [e.title, e.creator]));
+  assert.deepEqual((await creators(asha))['Made in Google'], { name: 'Asha', colorIndex: 1, isMe: true }, 'only Asha uses this account');
+
+  await connectGoogle(ben, shared);
+  await ben('POST', '/google/events', { title: 'By Ben', time: lesson });
+  assert.deepEqual(await creators(asha), {
+    'By Asha': { name: 'Asha', colorIndex: 1, isMe: true },
+    'By Ben': { name: 'Ben', colorIndex: 2, isMe: false },
+    'Made in Google': { name: null, isMe: false },
+    'From outside': { name: 'z@z.com', isMe: false },
+  });
+  assert.deepEqual((await creators(ben))['By Ben'], { name: 'Ben', colorIndex: 2, isMe: true });
+
+  // A task between them is one event, without inviting their own account.
+  const joint = [...eventsOf(shared).values()].filter((e) => e.summary.includes('From the app'));
+  assert.equal(joint.length, 1);
+  assert.deepEqual(joint[0].attendees, []);
 });
 
 test('password changes and deactivation end sessions; admins keep access', async () => {

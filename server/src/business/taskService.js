@@ -20,6 +20,7 @@ export function createTaskService({ db, tasks, taskNotes, users, calendarService
   const inScope = (actor, scope) => ({
     assignedTo: scope === 'mine' ? actor.id : undefined,
     createdBy: scope === 'given' ? actor.id : undefined,
+    involving: scope === 'involved' ? actor.id : undefined,
   });
 
   async function load(id, tx) {

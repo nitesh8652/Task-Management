@@ -1,7 +1,10 @@
+import { colorIndex } from './userRepository.js';
+
 const SELECT = `
   SELECT n.id, n.body, n.read_at AS readAt, n.created_at AS createdAt,
          t.id AS taskId, t.title AS taskTitle,
-         s.id AS senderId, s.name AS senderName, s.avatar_seed AS senderAvatar
+         s.id AS senderId, s.name AS senderName, s.avatar_seed AS senderAvatar,
+         ${colorIndex('s')} AS senderColor
   FROM tm_task_notes n
   JOIN tm_tasks t ON t.id = n.task_id
   JOIN tm_users s ON s.id = n.sender_id`;
@@ -12,7 +15,7 @@ const toNote = (r) => ({
   readAt: r.readAt,
   createdAt: r.createdAt,
   task: { id: r.taskId, title: r.taskTitle },
-  sender: { id: r.senderId, name: r.senderName, avatarSeed: r.senderAvatar },
+  sender: { id: r.senderId, name: r.senderName, avatarSeed: r.senderAvatar, colorIndex: r.senderColor },
 });
 
 export function createTaskNoteRepository(db) {

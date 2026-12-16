@@ -24,8 +24,9 @@ export function GoogleSync({ signInError, onClose }) {
         {data && (
           <section>
             <p className="text-sm text-muted">
-              Connect your own Google account to see your tasks in your calendar. Tasks you give become events
-              that invite the person doing them, and Google emails them when something changes. Tasks you receive
+              Connect your own Google account to see your Google events here and your tasks in Google Calendar.
+              Only people who connect the same Google account see its events. If you change the title or time of a task you gave in Google
+              Calendar, it changes here too. Tasks you give become events that invite the person doing them, and Google emails them when something changes. Tasks you receive
               arrive as an invitation, or are added directly if the person who gave them has not connected Google.
             </p>
             {!data.configured && user.role !== 'admin' && (

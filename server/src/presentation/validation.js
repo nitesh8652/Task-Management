@@ -10,8 +10,30 @@ const id = z.coerce.number().int().positive();
 const status = z.enum(['pending', 'on_progress', 'completed']);
 const role = z.enum(['admin', 'employee']);
 
-const scope = z.enum(['mine', 'given', 'all']).default('all');
+const scope = z.enum(['mine', 'given', 'involved', 'all']).default('all');
 const MAX_CALENDAR_MS = 62 * 86_400_000;
+const dateRange = (fields) => z.object({ ...fields, from: z.iso.datetime(), to: z.iso.datetime() })
+  .transform((q) => ({ ...q, from: new Date(q.from), to: new Date(q.to) }))
+  .refine(({ from, to }) => from < to && to - from <= MAX_CALENDAR_MS, 'Choose a shorter date range.');
+
+const isTimeZone = (name) => {
+  try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: name })); } catch { return false; }
+};
+// An all-day event ends on the day after its last day, as in Google Calendar.
+const eventTime = z.discriminatedUnion('allDay', [
+  z.object({ allDay: z.literal(true), start: z.iso.date(), end: z.iso.date() }),
+  z.object({
+    allDay: z.literal(false), start: z.iso.datetime(), end: z.iso.datetime(),
+    timeZone: z.string().max(64).refine(isTimeZone, 'Unknown time zone.'),
+  }),
+], { error: 'Choose when the event starts and ends.' })
+  .refine(({ start, end }) => new Date(start) < new Date(end), 'The event must end after it starts.');
+const eventDetails = {
+  description: z.string().trim().max(8000, 'The description is too long.').optional(),
+  location: z.string().trim().max(500, 'The location is too long.').optional(),
+  guests: z.array(email).max(100, 'Invite at most 100 guests.').transform((list) => [...new Set(list)]).optional(),
+  meet: z.boolean().optional(),
+};
 
 export const schemas = {
   id,
@@ -28,9 +50,17 @@ export const schemas = {
     search: z.string().trim().max(100).optional(),
     page: z.coerce.number().int().min(1).max(100_000).default(1),
   }),
-  calendar: z.object({ scope, from: z.iso.datetime(), to: z.iso.datetime() })
-    .transform((q) => ({ ...q, from: new Date(q.from), to: new Date(q.to) }))
-    .refine(({ from, to }) => from < to && to - from <= MAX_CALENDAR_MS, 'Choose a shorter date range.'),
+  calendar: dateRange({ scope }),
+  dateRange: dateRange({}),
+  eventId: z.string().regex(/^[\w@.-]{1,1024}$/, 'This event does not exist.'),
+  event: z.object({
+    title: text('Title', 300),
+    time: eventTime,
+    repeat: z.enum(['daily', 'weekly', 'monthly', 'yearly']).optional(),
+    ...eventDetails,
+  }),
+  eventChanges: z.object({ title: text('Title', 300).optional(), time: eventTime.optional(), ...eventDetails }),
+  eventResponse: z.object({ response: z.enum(['accepted', 'tentative', 'declined']) }),
   task: z.object({
     title: text('Title', 160),
     description: optionalText(5000),

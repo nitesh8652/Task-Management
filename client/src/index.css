@@ -16,6 +16,8 @@
   --color-brand-ink: light-dark(#1556bf, #8ab8ff);
   --color-done: light-dark(#0b716c, #5fd4c8);
   --color-done-tint: light-dark(#dcf5f1, #12363b);
+  --color-event: light-dark(#6a3bb0, #cdb0ff);
+  --color-event-tint: light-dark(#f2ebfd, #2d2249);
   --color-danger: light-dark(#b92f48, #ff9dab);
   --color-danger-fill: #c2344d;
   --color-danger-tint: light-dark(#fdecef, #3c1d2a);

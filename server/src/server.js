@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 
 const CALENDAR_RETRY_MS = 15_000;
+const CALENDAR_PULL_MS = 60_000;
 
 const DB_HELP = {
   ER_ACCESS_DENIED_ERROR: 'MySQL rejected DB_USER / DB_PASSWORD. Run server/src/database/setup.sql as root (see SETUP.md).',
@@ -30,3 +31,4 @@ app.listen(config.port, config.host, (err) => {
 });
 calendarService.kick();
 setInterval(calendarService.kick, CALENDAR_RETRY_MS);
+setInterval(calendarService.pullAll, CALENDAR_PULL_MS);
