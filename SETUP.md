@@ -70,6 +70,34 @@ The `localhost` addresses only work on the computer that runs the app. Before pe
 computers, the app needs its own `https://` address: set `APP_URL` and `GOOGLE_REDIRECT_URI` to it, and add
 the same redirect URI to the OAuth client. Google does not accept plain `http://` or an IP address there.
 
+## 4. Follow-ups (optional)
+
+The **Follow-ups** page shows who has not been followed up. It only reads: nothing is changed in the CRM or in Gmail.
+
+**CRM** (admins only). Set `CRM_MCP_URL` in `.env` to the address of the CRM's read-only MCP server. The address
+contains its access key, so treat it like a password. The page shows open proposals (not declined or disbursed),
+planned calls, and mandates that end within 30 days. It is read again when the last copy is over a minute old.
+
+**Gmail** (everyone, each person sees only their own):
+
+1. In the same Google Cloud project as the calendar, enable the **Gmail API**.
+2. On the OAuth consent screen, under data access, add the scope `https://www.googleapis.com/auth/gmail.readonly`.
+   While the app is in "Testing", everyone who connects must be a test user, and connections end after 7 days.
+   Google calls this scope "restricted": publishing the app for anyone outside your own Google Workspace needs its review.
+3. The redirect URI stays the same. Open **Follow-ups** and choose **Connect Gmail**. It may be another account than
+   the calendar's.
+
+- *Missed messages*: the last mail is from them, more than 24 hours ago.
+- *Missed follow-ups*: the last mail is from us, and nobody answered for 3 days.
+- Newsletters, no-reply senders, out-of-office mails and mail among the team do not count. An answer by a colleague
+  counts if the mailbox got a copy. Company names come from the CRM's contacts.
+- Only the last 30 days and the newest 500 conversations are used. Google limits reading, so one check reads up to
+  120 new conversations; **Check again** continues. Mail stays in the server's memory and is never saved.
+
+**Analyse with AI** (admins only). Set `AI_KEY` to an OpenAI key; `AI_MODEL` is optional. It runs only when someone
+presses the button, at most 20 times an hour. It sends follow-ups with their comments and, if Gmail is connected, the
+names, subjects and previews of waiting mail to OpenAI. The last result is kept until the server restarts.
+
 ## Who can do what
 
 | | Receiver | Person who gave it | Admin | Others |
@@ -80,7 +108,7 @@ the same redirect URI to the OAuth client. Google does not accept plain `http://
 | Read the task's notes | yes | yes | yes | |
 | Edit, reassign, delete | | yes | yes | |
 
-Everyone can create tasks and connect their own Google Calendar. Personal notes are visible only to their owner.
+Everyone can create tasks and connect their own Google Calendar and Gmail. Only admins see the CRM and the AI analysis. Personal notes are visible only to their owner.
 
 ## The four layers (`server/src`)
 
@@ -88,7 +116,7 @@ Everyone can create tasks and connect their own Google Calendar. Personal notes 
 |---|---|---|
 | 1. Presentation | `presentation/` | Routes, input checks, cookies, HTTP responses |
 | 2. Business | `business/` | Rules, permissions, calendar sync |
-| 3. Data access | `data/` | SQL queries and the Google API client |
+| 3. Data access | `data/` | SQL queries and the Google, CRM and AI clients |
 | 4. Database | `database/` | MySQL connection, transactions, schema |
 
 `app.js` connects them.

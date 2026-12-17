@@ -78,3 +78,13 @@ CREATE TABLE IF NOT EXISTS tm_calendar_sync (
   INDEX idx_calendar_sync_due (pending, next_attempt_at),
   INDEX idx_calendar_sync_owner (owner_id)
 );
+
+-- The Gmail account each person connected for the follow-up check. Separate from the calendar,
+-- because it may be another account. Only the connection is stored, never any mail.
+CREATE TABLE IF NOT EXISTS tm_gmail_connections (
+  user_id INT UNSIGNED PRIMARY KEY,
+  email VARCHAR(190) NOT NULL,
+  refresh_token TEXT NOT NULL,
+  connected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES tm_users(id)
+);

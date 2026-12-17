@@ -4,9 +4,14 @@ import { schemas } from '../validation.js';
 
 const STATE_COOKIE = 'google_state';
 
-export function createCalendarController({ calendarService, eventService, appUrl, secureCookies }) {
+export function createCalendarController({ calendarService, gmailService, eventService, appUrl, secureCookies }) {
   const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/api/google' };
-  const back = (res, params) => res.redirect(`${appUrl}/calendar?${new URLSearchParams(params)}`);
+  // Both sign-ins come back to the same address, the only one registered at Google.
+  const targets = {
+    calendar: { service: calendarService, page: 'calendar', name: 'Google Calendar' },
+    gmail: { service: gmailService, page: 'followups', name: 'Gmail' },
+  };
+  const back = (res, { page }, params) => res.redirect(`${appUrl}/${page}?${new URLSearchParams(params)}`);
   const eventId = (req) => schemas.eventId.parse(req.params.id);
   return {
     listEvents: async (req, res) => res.json(await eventService.list(req.user, schemas.dateRange.parse(req.query))),
@@ -24,10 +29,10 @@ export function createCalendarController({ calendarService, eventService, appUrl
     status: async (req, res) => res.json(await calendarService.status(req.user)),
 
     /** Sends the user to Google's consent page. */
-    connect: (req, res) => {
+    connect: (target) => (req, res) => {
       // The user id stops a sign-in started by one person from finishing in another's account.
-      const state = `${req.user.id}.${randomBytes(24).toString('hex')}`;
-      const url = calendarService.authorizationUrl(state);
+      const state = `${req.user.id}.${target}.${randomBytes(24).toString('hex')}`;
+      const url = targets[target].service.authorizationUrl(state);
       res.cookie(STATE_COOKIE, state, { ...cookieOptions, maxAge: 10 * 60_000 });
       res.redirect(url);
     },
@@ -37,23 +42,24 @@ export function createCalendarController({ calendarService, eventService, appUrl
       const expected = req.cookies[STATE_COOKIE];
       res.clearCookie(STATE_COOKIE, cookieOptions);
       const { state, code, error } = req.query;
-      if (error) return back(res, { error: 'Google Calendar was not connected because access was declined.' });
+      const target = targets[expected?.split('.')[1]] ?? targets.calendar;
+      if (error) return back(res, target, { error: `${target.name} was not connected because access was declined.` });
       if (!expected || state !== expected || !expected.startsWith(`${req.user.id}.`) || typeof code !== 'string') {
-        return back(res, { error: 'The Google sign-in expired. Please try again.' });
+        return back(res, target, { error: 'The Google sign-in expired. Please try again.' });
       }
       try {
-        await calendarService.connect(req.user, code);
+        await target.service.connect(req.user, code);
       } catch (err) {
         console.error(err);
-        return back(res, {
-          error: err instanceof AppError ? err.message : 'Google Calendar could not be connected. Please try again.',
+        return back(res, target, {
+          error: err instanceof AppError ? err.message : `${target.name} could not be connected. Please try again.`,
         });
       }
-      return back(res, { connected: '1' });
+      return back(res, target, { connected: '1' });
     },
 
-    disconnect: async (req, res) => {
-      await calendarService.disconnect(req.user);
+    disconnect: (target) => async (req, res) => {
+      await targets[target].service.disconnect(req.user);
       res.status(204).end();
     },
   };

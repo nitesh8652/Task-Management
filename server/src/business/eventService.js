@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { GoogleError } from '../data/googleCalendarClient.js';
+import { GoogleError } from '../data/googleAuthClient.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from './errors.js';
 
 // Stored in the Google event, because people who share a Google account look the same to Google.

@@ -9,7 +9,12 @@ import { createTaskRepository } from './data/taskRepository.js';
 import { createTaskNoteRepository } from './data/taskNoteRepository.js';
 import { createPersonalNoteRepository } from './data/personalNoteRepository.js';
 import { createCalendarRepository } from './data/calendarRepository.js';
+import { createGoogleAuthClient } from './data/googleAuthClient.js';
 import { createGoogleCalendarClient } from './data/googleCalendarClient.js';
+import { createGmailClient } from './data/gmailClient.js';
+import { createGmailRepository } from './data/gmailRepository.js';
+import { createCrmRepository } from './data/crmRepository.js';
+import { createAiClient } from './data/aiClient.js';
 import { createTokenCipher } from './business/tokenCipher.js';
 import { createAuthService } from './business/authService.js';
 import { createUserService } from './business/userService.js';
@@ -17,6 +22,9 @@ import { createTaskService } from './business/taskService.js';
 import { createNoteService } from './business/noteService.js';
 import { createCalendarService } from './business/calendarService.js';
 import { createEventService } from './business/eventService.js';
+import { createGmailService } from './business/gmailService.js';
+import { createCrmService } from './business/crmService.js';
+import { createAnalysisService } from './business/analysisService.js';
 import { createSessionCookie } from './presentation/middleware/auth.js';
 import { errorHandler } from './presentation/middleware/errorHandler.js';
 import { createAuthController } from './presentation/controllers/authController.js';
@@ -24,6 +32,7 @@ import { createUserController } from './presentation/controllers/userController.
 import { createTaskController } from './presentation/controllers/taskController.js';
 import { createNoteController } from './presentation/controllers/noteController.js';
 import { createCalendarController } from './presentation/controllers/calendarController.js';
+import { createFollowupController } from './presentation/controllers/followupController.js';
 import { createRoutes } from './presentation/routes.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist', import.meta.url));
@@ -39,16 +48,22 @@ export function createApp(config, { fetch } = {}) {
   const taskNotes = createTaskNoteRepository(db);
   const personalNotes = createPersonalNoteRepository(db);
   const calendar = createCalendarRepository(db);
-  const google = createGoogleCalendarClient(config.google, fetch);
+  const googleAuth = createGoogleAuthClient(config.google, fetch);
+  const google = createGoogleCalendarClient(googleAuth);
+  const gmail = createGmailRepository(db);
+  const crm = createCrmRepository(config.crm, fetch);
+  const ai = createAiClient(config.ai, fetch);
 
   // 2. Business
   const userService = createUserService({ users });
   const authService = createAuthService({ db, users, userService, secret: config.secret });
-  const calendarService = createCalendarService({
-    db, calendar, tasks, google, cipher: createTokenCipher(config.secret),
-  });
+  const cipher = createTokenCipher(config.secret);
+  const calendarService = createCalendarService({ db, calendar, tasks, google, cipher });
   const eventService = createEventService({ calendar, users, google, calendarService });
   const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService });
+  const crmService = createCrmService({ crm });
+  const gmailService = createGmailService({ gmail, client: createGmailClient(googleAuth), users, crmService, cipher });
+  const analysisService = createAnalysisService({ crmService, gmailService, ai });
   const noteService = createNoteService({ personalNotes, taskNotes });
 
   // 1. Presentation
@@ -69,8 +84,9 @@ export function createApp(config, { fetch } = {}) {
     tasks: createTaskController({ taskService }),
     notes: createNoteController({ noteService }),
     calendar: createCalendarController({
-      calendarService, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
+      calendarService, gmailService, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
     }),
+    followups: createFollowupController({ crmService, gmailService, analysisService }),
   }));
   if (existsSync(clientDist)) {
     app.use(express.static(clientDist));

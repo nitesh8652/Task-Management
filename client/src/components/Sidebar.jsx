@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronsUpDown, Inbox, KeyRound, LayoutList, ListChecks, LogOut, Menu, NotebookPen, Users, X } from 'lucide-react';
+import { BellRing, CalendarDays, ChevronsUpDown, Inbox, KeyRound, LayoutList, ListChecks, LogOut, Menu, NotebookPen, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { colorOf } from '../lib/colors.js';
@@ -13,6 +13,7 @@ const LINKS = [
   { to: '/', label: 'My tasks', icon: ListChecks },
   { to: '/all', label: 'All tasks', icon: LayoutList },
   { to: '/inbox', label: 'Inbox', icon: Inbox },
+  { to: '/followups', label: 'Follow-ups', icon: BellRing },
   { to: '/notes', label: 'My notes', icon: NotebookPen },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];

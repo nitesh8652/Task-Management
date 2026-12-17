@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, ClipboardList, Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { FilterTabs } from '../components/FilterTabs.jsx';
 import { Notice, TaskDialogs } from '../components/TaskDialogs.jsx';
 import { TaskItem } from '../components/TaskItem.jsx';
 import { Button, Empty, ErrorMessage, inputClass, Loading, PageHeader } from '../components/ui.jsx';
@@ -51,21 +52,8 @@ export default function TasksPage({ mine = false }) {
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Filter by status" className="flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-surface p-1 [scrollbar-width:none]">
-          {FILTERS.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={status === value}
-              onClick={() => { setStatus(value); setPage(1); }}
-              className={`h-8 shrink-0 rounded-md px-2 sm:px-3 text-sm font-semibold -outline-offset-2 transition-colors ${
-                status === value ? 'bg-tint text-brand-ink' : 'text-muted hover:text-ink'}`}
-            >
-              {label}
-              {data && <span className="ml-1 font-medium sm:ml-1.5 tabular-nums">{value ? data.counts[value] : total}</span>}
-            </button>
-          ))}
-        </div>
+        <FilterTabs label="Filter by status" value={status} onChange={(value) => { setStatus(value); setPage(1); }}
+          options={FILTERS.map((f) => ({ ...f, count: f.value ? data?.counts[f.value] : total }))} />
         {!mine && (
           <label className="flex items-center gap-2 text-sm font-medium">
             <input type="checkbox" className="size-4 accent-brand" checked={givenByMe}

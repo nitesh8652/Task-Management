@@ -32,5 +32,7 @@ export function loadConfig() {
       clientSecret: env.GOOGLE_CLIENT_SECRET,
       redirectUri: env.GOOGLE_REDIRECT_URI,
     },
+    crm: { url: env.CRM_MCP_URL },
+    ai: { key: env.AI_KEY, model: env.AI_MODEL || 'gpt-6.2-sol' },
   };
 }

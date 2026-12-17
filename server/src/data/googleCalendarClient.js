@@ -1,41 +1,9 @@
-const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
 const EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
-const SCOPES = 'openid email https://www.googleapis.com/auth/calendar.events';
+const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
-export class GoogleError extends Error {
-  constructor(message, status, code) {
-    super(message);
-    this.status = status; // 0 when Google could not be reached
-    this.code = code;
-  }
-}
-
-/** Talks to Google's OAuth and Calendar REST APIs. `fetch` is injectable for tests. */
-export function createGoogleCalendarClient({ clientId, clientSecret, redirectUri }, fetch = globalThis.fetch) {
-  async function request(url, options) {
-    let res;
-    let text;
-    try {
-      res = await fetch(url, { ...options, signal: AbortSignal.timeout(15_000) });
-      text = await res.text();
-    } catch {
-      throw new GoogleError('Google could not be reached.', 0);
-    }
-    let body = {};
-    try { body = text ? JSON.parse(text) : {}; } catch { /* non-JSON error page */ }
-    if (!res.ok) {
-      const message = body.error_description || body.error?.message || body.error || `HTTP ${res.status}`;
-      throw new GoogleError(`Google: ${message}`, res.status, typeof body.error === 'string' ? body.error : undefined);
-    }
-    return body;
-  }
-
-  const token = (params) => request(TOKEN_URL, {
-    method: 'POST',
-    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...params }),
-  });
+/** Talks to Google's Calendar REST API. */
+export function createGoogleCalendarClient(auth) {
+  const { request } = auth;
 
   const events = (accessToken, method, path, body, query) => request(`${EVENTS_URL}${path}?${new URLSearchParams(query)}`, {
     method,
@@ -48,30 +16,10 @@ export function createGoogleCalendarClient({ clientId, clientSecret, redirectUri
   const pathOf = (eventId) => `/${encodeURIComponent(eventId)}`;
 
   return {
-    isConfigured: Boolean(clientId && clientSecret && redirectUri),
-
-    authorizationUrl(state) {
-      return `${AUTH_URL}?${new URLSearchParams({
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        response_type: 'code',
-        scope: SCOPES,
-        access_type: 'offline',
-        prompt: 'consent', // without this Google omits the refresh token on reconnect
-        state,
-      })}`;
-    },
-
-    async exchangeCode(code) {
-      const tokens = await token({ grant_type: 'authorization_code', code, redirect_uri: redirectUri });
-      const profile = await request(USERINFO_URL, { headers: { Authorization: `Bearer ${tokens.access_token}` } });
-      return { refreshToken: tokens.refresh_token, scope: tokens.scope ?? '', email: profile.email };
-    },
-
-    async refreshAccessToken(refreshToken) {
-      const tokens = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
-      return { accessToken: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in - 60) * 1000 };
-    },
+    isConfigured: auth.isConfigured,
+    authorizationUrl: (state) => auth.authorizationUrl(state, SCOPE),
+    exchangeCode: auth.exchangeCode,
+    refreshAccessToken: auth.refreshAccessToken,
 
     /** Safe to repeat: the event id is ours, so a retry never creates a duplicate. */
     async upsertEvent(accessToken, eventId, event) {

@@ -18,15 +18,24 @@ const down = new Set(); // accounts whose calendar is failing
 async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
   const { hostname, pathname, searchParams } = new URL(url);
   const reply = (status, json) => new Response(json ? JSON.stringify(json) : null, { status });
+  if (hostname === 'crm.test') return fakeCrm(JSON.parse(body));
+  if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply);
   if (hostname === 'oauth2.googleapis.com') {
     const email = body.get('code') ?? body.get('refresh_token').slice(3);
     return reply(200, {
       access_token: `at:${email}`, refresh_token: `rt:${email}`, expires_in: 3600,
-      scope: 'openid email https://www.googleapis.com/auth/calendar.events',
+      scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.readonly',
     });
   }
   const email = headers.Authorization.slice('Bearer at:'.length);
   if (hostname === 'openidconnect.googleapis.com') return reply(200, { email });
+  if (hostname === 'gmail.googleapis.com') {
+    assert.equal(method, 'GET', 'mail is only read');
+    const threadId = pathname.split('/threads/')[1];
+    if (threadId) mailReads.push(threadId);
+    if (threadId) return reply(200, { id: threadId, messages: mail[threadId] });
+    return reply(200, { threads: Object.keys(mail).map((id) => ({ id, historyId: String(mail[id].length) })) });
+  }
   if (down.has(email)) return reply(503, { error: { message: 'down' } });
   if (method !== 'GET') assert.equal(searchParams.get('sendUpdates'), 'all');
   const events = eventsOf(email);
@@ -59,6 +68,59 @@ async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
   return save({ ...events.get(id), ...JSON.parse(body) });
 }
 
+// ---- fake CRM (MCP over HTTP), Gmail and OpenAI
+const crmProposal = (id, daysLate, more) => ({
+  id, company: 'Alpha Finance', lender: 'Big Bank', owner: 'Diya Shah', status: 'Work in Progress',
+  pendingWith: 'Lender', comment: 'shared', due: '2026-12-01', daysLate: String(daysLate), updatedOn: '2026-11-28', ...more,
+});
+let crmDown = false;
+async function fakeCrm({ method, params }) {
+  if (crmDown) return new Response('', { status: 502 });
+  assert.equal(method, 'tools/call');
+  const { sql } = params.arguments;
+  assert.match(sql.trim(), /^SELECT/);
+  const after = Number(/(?:St_id|id) > (\d+)/.exec(sql)?.[1] ?? 0);
+  let rows = [];
+  if (sql.includes('FROM status_updates')) {
+    // 501 rows, so there is a second page
+    rows = [crmProposal(1, 5), ...Array.from({ length: 500 }, (_, i) => crmProposal(i + 2, -3, { status: 'On Hold' }))]
+      .filter((r) => r.id > after).slice(0, 500);
+  } else if (sql.includes('FROM callingcalenders')) rows = [{ id: 1, company: 'Big Bank', owner: 'diya', daysLate: '9', due: '2026-11-01' }];
+  else if (sql.includes('FROM borrowercontactdetailes')) rows = [{ id: 1, emails: 'cfo@alpha.in; ops@alpha.in', company: 'Alpha Finance' }];
+  else if (sql.includes('FROM teammembers')) rows = [{ email: 'diya@ours.com' }];
+  const text = JSON.stringify({ row_count: rows.length, rows });
+  return new Response(`event: message\ndata: ${JSON.stringify({ result: { content: [{ type: 'text', text }] } })}\n\n`);
+}
+const hoursAgo = (hours) => String(Date.now() - hours * 3_600_000);
+const message = (hours, from, to, { labels = ['INBOX'], ...headers } = {}) => ({
+  labelIds: labels, internalDate: hoursAgo(hours), snippet: 'Hello',
+  payload: { headers: Object.entries({ From: from, To: to, Subject: 'Loan', ...headers }).map(([name, value]) => ({ name, value })) },
+});
+const ME = 'ben.mail@gmail.com';
+const sent = { labels: ['SENT'] };
+const mail = {
+  reply: [message(50, '"Rao, CFO" <cfo@alpha.in>', ME, { labels: ['INBOX', 'UNREAD'] })],
+  recent: [message(2, 'x@y.in', ME)],
+  followup: [message(200, 'new@alpha.in', ME), message(100, ME, 'Team <diya@ours.com>, New Person <new@alpha.in>', sent)],
+  outOfOffice: [message(100, ME, 'away@z.in', sent), message(99, 'away@z.in', ME, { 'Auto-Submitted': 'auto-replied' })],
+  colleagueAnswered: [message(60, 'a@b.in', ME), message(40, 'sapna@ours.com', 'a@b.in')],
+  newsletter: [message(60, 'hello@shop.com', ME, { 'List-Unsubscribe': '<https://shop.com>' })],
+  robot: [message(60, 'no-reply@bank.com', ME)],
+  internal: [message(90, ME, 'diya@ours.com', sent)],
+};
+const mailReads = [];
+const aiRequests = [];
+function fakeAi(body, headers, reply) {
+  assert.equal(headers.Authorization, 'Bearer ai-key');
+  aiRequests.push(body);
+  const { ref } = JSON.parse(body.input).activeProposals.nearest[0];
+  const answer = {
+    headline: 'One deal is late.', insights: ['Diya has one.'],
+    actions: [{ ref, reason: 'Late', nextStep: 'Call' }, { ref: 'R999', reason: 'Made up', nextStep: 'x' }],
+  };
+  return reply(200, { status: 'completed', output: [{ type: 'reasoning' }, { content: [{ type: 'output_text', text: JSON.stringify(answer) }] }] });
+}
+
 let server; let base; let ctx;
 before(async () => {
   ctx = createApp({
@@ -68,8 +130,10 @@ before(async () => {
       user: env.TEST_DB_USER, password: env.TEST_DB_PASSWORD, database: env.TEST_DB_NAME,
     },
     google: { clientId: 'id', clientSecret: 'secret', redirectUri: 'http://api.test/cb' },
+    crm: { url: 'http://crm.test/key' },
+    ai: { key: 'ai-key', model: 'test-model' },
   }, { fetch: fakeGoogle });
-  for (const t of ['tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
+  for (const t of ['tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
     await ctx.db.query(`DROP TABLE IF EXISTS ${t}`);
   }
   await ctx.db.migrate();
@@ -442,6 +506,63 @@ test('people who share a Google account see who created each event', async () =>
   const joint = [...eventsOf(shared).values()].filter((e) => e.summary.includes('From the app'));
   assert.equal(joint.length, 1);
   assert.deepEqual(joint[0].attendees, []);
+});
+
+test('only admins see the CRM follow-ups, with every page and one name per person', async () => {
+  assert.equal((await anon('GET', '/followups/crm')).status, 401);
+  assert.equal((await ben('GET', '/followups/crm')).status, 403);
+  crmDown = true;
+  assert.equal((await admin('GET', '/followups/crm')).status, 502);
+  crmDown = false; // a failure is not remembered
+  const { body } = await admin('GET', '/followups/crm');
+  assert.equal(body.items.length, 502);
+  assert.equal(body.items.filter((i) => i.kind === 'hold').length, 500);
+  assert.equal(body.items.find((i) => i.kind === 'call').owner, 'Diya Shah');
+  assert.equal(body.items.find((i) => i.kind === 'active').daysLate, 5);
+});
+
+test('Gmail shows missed replies and follow-ups to its owner only', async () => {
+  assert.deepEqual((await ben('GET', '/followups/gmail')).body, { configured: true, connected: false });
+  const { location } = await ben('GET', '/google/gmail/connect');
+  const url = new URL(location);
+  assert.match(url.searchParams.get('scope'), /gmail\.readonly$/);
+  const done = await ben('GET', `/google/callback?state=${url.searchParams.get('state')}&code=${ME}`);
+  assert.equal(done.location, 'http://app.test/followups?connected=1');
+
+  const { body } = await ben('GET', '/followups/gmail');
+  assert.equal(body.email, ME);
+  assert.equal(body.checked, Object.keys(mail).length);
+  const found = Object.fromEntries(body.items.map((i) => [i.id, i]));
+  assert.deepEqual(Object.keys(found).sort(), ['followup', 'outOfOffice', 'reply']);
+  assert.deepEqual(found.reply.person, { name: 'Rao, CFO', email: 'cfo@alpha.in', company: 'Alpha Finance' });
+  assert.equal(found.reply.type, 'reply');
+  assert.equal(found.reply.days, 2);
+  assert.equal(found.reply.unread, true);
+  assert.equal(found.followup.type, 'follow_up');
+  assert.deepEqual(found.followup.person, { name: 'New Person', email: 'new@alpha.in', company: 'Alpha Finance' });
+
+  const reads = mailReads.length;
+  await ben('GET', '/followups/gmail?fresh=1');
+  assert.equal(mailReads.length, reads, 'no second scan within a minute');
+  assert.equal((await asha('GET', '/followups/gmail')).body.connected, false);
+  assert.equal((await ben('GET', '/google/status')).body.email !== ME, true, 'the calendar account stays as it was');
+  const [row] = await ctx.db.query('SELECT refresh_token AS token FROM tm_gmail_connections');
+  assert.ok(!row.token.includes('rt:'), 'token is encrypted');
+  assert.equal((await ben('POST', '/google/gmail/disconnect')).status, 204);
+  assert.equal((await ben('GET', '/followups/gmail')).body.connected, false);
+});
+
+test('the AI analysis is for admins and only names things from our data', async () => {
+  assert.equal((await ben('POST', '/followups/analysis')).status, 403);
+  assert.equal((await admin('GET', '/followups/analysis')).body.analysis, null);
+  const { body } = await admin('POST', '/followups/analysis');
+  assert.equal(body.actions.length, 1, 'unknown refs are dropped');
+  assert.equal(body.actions[0].title, 'Alpha Finance');
+  assert.equal(body.actions[0].detail, 'Big Bank');
+  assert.equal(body.usedGmail, false);
+  assert.equal(aiRequests[0].store, false);
+  assert.equal(JSON.parse(aiRequests[0].input).activeProposals.missed, 1);
+  assert.equal((await admin('GET', '/followups/analysis')).body.analysis.headline, 'One deal is late.');
 });
 
 test('password changes and deactivation end sessions; admins keep access', async () => {
