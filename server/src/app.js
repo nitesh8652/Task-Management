@@ -14,7 +14,8 @@ import { createGoogleCalendarClient } from './data/googleCalendarClient.js';
 import { createGmailClient } from './data/gmailClient.js';
 import { createGmailRepository } from './data/gmailRepository.js';
 import { createCrmRepository } from './data/crmRepository.js';
-import { createAiClient } from './data/aiClient.js';
+import { createWhatsappClient } from './data/whatsappClient.js';
+import { createAiModels } from './data/aiClient.js';
 import { createTokenCipher } from './business/tokenCipher.js';
 import { createAuthService } from './business/authService.js';
 import { createUserService } from './business/userService.js';
@@ -24,7 +25,10 @@ import { createCalendarService } from './business/calendarService.js';
 import { createEventService } from './business/eventService.js';
 import { createGmailService } from './business/gmailService.js';
 import { createCrmService } from './business/crmService.js';
+import { createWhatsappService } from './business/whatsappService.js';
 import { createAnalysisService } from './business/analysisService.js';
+import { createChoresService } from './business/choresService.js';
+import { createChoresSummaryService } from './business/choresSummaryService.js';
 import { createSessionCookie } from './presentation/middleware/auth.js';
 import { errorHandler } from './presentation/middleware/errorHandler.js';
 import { createAuthController } from './presentation/controllers/authController.js';
@@ -33,6 +37,7 @@ import { createTaskController } from './presentation/controllers/taskController.
 import { createNoteController } from './presentation/controllers/noteController.js';
 import { createCalendarController } from './presentation/controllers/calendarController.js';
 import { createFollowupController } from './presentation/controllers/followupController.js';
+import { createChoresController } from './presentation/controllers/choresController.js';
 import { createRoutes } from './presentation/routes.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist', import.meta.url));
@@ -52,7 +57,7 @@ export function createApp(config, { fetch } = {}) {
   const google = createGoogleCalendarClient(googleAuth);
   const gmail = createGmailRepository(db);
   const crm = createCrmRepository(config.crm, fetch);
-  const ai = createAiClient(config.ai, fetch);
+  const aiModels = createAiModels(config.ai, fetch);
 
   // 2. Business
   const userService = createUserService({ users });
@@ -63,7 +68,10 @@ export function createApp(config, { fetch } = {}) {
   const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService });
   const crmService = createCrmService({ crm });
   const gmailService = createGmailService({ gmail, client: createGmailClient(googleAuth), users, crmService, cipher });
-  const analysisService = createAnalysisService({ crmService, gmailService, ai });
+  const analysisService = createAnalysisService({ crmService, gmailService, aiModels });
+  const whatsappService = createWhatsappService({ client: createWhatsappClient(config.whatsapp, fetch) });
+  const choresService = createChoresService({ tasks, users, crmService, gmailService, whatsappService });
+  const choresSummaryService = createChoresSummaryService({ choresService, aiModels });
   const noteService = createNoteService({ personalNotes, taskNotes });
 
   // 1. Presentation
@@ -87,6 +95,7 @@ export function createApp(config, { fetch } = {}) {
       calendarService, gmailService, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
     }),
     followups: createFollowupController({ crmService, gmailService, analysisService }),
+    chores: createChoresController({ choresService, choresSummaryService }),
   }));
   if (existsSync(clientDist)) {
     app.use(express.static(clientDist));

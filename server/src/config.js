@@ -33,6 +33,17 @@ export function loadConfig() {
       redirectUri: env.GOOGLE_REDIRECT_URI,
     },
     crm: { url: env.CRM_MCP_URL },
-    ai: { key: env.AI_KEY, model: env.AI_MODEL || 'gpt-6.2-sol' },
+    whatsapp: { url: env.WHATSAPP_MCP_URL },
+    ai: {
+      defaultModel: env.AI_DEFAULT || 'openai',
+      key: env.AI_KEY,
+      model: env.AI_MODEL || 'gpt-6.2-sol',
+      local: {
+        url: env.AI_LOCAL_URL,
+        key: env.AI_LOCAL_KEY || 'ollama',
+        model: env.AI_LOCAL_MODEL,
+        contextTokens: Number(env.AI_LOCAL_CONTEXT || 4096),
+      },
+    },
   };
 }

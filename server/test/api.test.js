@@ -1,6 +1,9 @@
 // Needs an empty MySQL database: set TEST_DB_HOST/PORT/USER/PASSWORD/NAME.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { choresIn, createDirectory, createGmailService, createNameFinder } from '../src/business/gmailService.js';
+import { GoogleError } from '../src/data/googleAuthClient.js';
+import { createGmailClient } from '../src/data/gmailClient.js';
 import { createApp } from '../src/app.js';
 
 const { env } = process;
@@ -19,6 +22,8 @@ async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
   const { hostname, pathname, searchParams } = new URL(url);
   const reply = (status, json) => new Response(json ? JSON.stringify(json) : null, { status });
   if (hostname === 'crm.test') return fakeCrm(JSON.parse(body));
+  if (hostname === 'whatsapp.test') return fakeWhatsapp(JSON.parse(body));
+  if (hostname === 'ollama.test') return fakeLocalAi(JSON.parse(body), reply);
   if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply);
   if (hostname === 'oauth2.googleapis.com') {
     const email = body.get('code') ?? body.get('refresh_token').slice(3);
@@ -33,6 +38,9 @@ async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
     assert.equal(method, 'GET', 'mail is only read');
     const threadId = pathname.split('/threads/')[1];
     if (threadId) mailReads.push(threadId);
+    const [, wroteTo] = /^in:sent to:"(.+)"$/.exec(searchParams.get('q') ?? '') ?? [];
+    if (wroteTo) return reply(200, wroteTo === 'old@friend.in' ? { threads: [{ id: 'long-ago' }] } : {});
+    if (!threadId) assert.match(searchParams.get('q'), /newer_than:14d/);
     if (threadId) return reply(200, { id: threadId, messages: mail[threadId] });
     return reply(200, { threads: Object.keys(mail).map((id) => ({ id, historyId: String(mail[id].length) })) });
   }
@@ -73,6 +81,12 @@ const crmProposal = (id, daysLate, more) => ({
   id, company: 'Alpha Finance', lender: 'Big Bank', owner: 'Diya Shah', status: 'Work in Progress',
   pendingWith: 'Lender', comment: 'shared', due: '2026-12-01', daysLate: String(daysLate), updatedOn: '2026-11-28', ...more,
 });
+async function fakeWhatsapp({ params: { name } }) {
+  const stamp = new Date(Date.now() - 3_600_000 + 5.5 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ');
+  const text = name === 'list_chats' ? `Client  |  direct  |  last: ${stamp}  |  id: 1@lid`
+    : `Chat: Client (direct), 1 messages\n[${stamp}] 1: Hello Ben, any update?`;
+  return new Response(JSON.stringify({ result: { content: [{ type: 'text', text }] } }));
+}
 let crmDown = false;
 async function fakeCrm({ method, params }) {
   if (crmDown) return new Response('', { status: 502 });
@@ -81,13 +95,20 @@ async function fakeCrm({ method, params }) {
   assert.match(sql.trim(), /^SELECT/);
   const after = Number(/(?:St_id|id) > (\d+)/.exec(sql)?.[1] ?? 0);
   let rows = [];
-  if (sql.includes('FROM status_updates')) {
+  if (sql.includes('updatedTime')) {
+    const updatedOn = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    if (sql.includes('FROM status_updates')) rows = [{ id: 1, company: 'Alpha Finance', owner: 'Diya Shah', updatedOn, updatedTime: '10:00' }];
+    if (sql.includes('FROM discussions')) rows = [{ id: 1, company: 'Alpha Finance', owner: 'Diya Shah', updatedOn, updatedTime: '11:00' }];
+  } else if (sql.includes('FROM status_updates')) {
     // 501 rows, so there is a second page
     rows = [crmProposal(1, 5), ...Array.from({ length: 500 }, (_, i) => crmProposal(i + 2, -3, { status: 'On Hold' }))]
       .filter((r) => r.id > after).slice(0, 500);
-  } else if (sql.includes('FROM callingcalenders')) rows = [{ id: 1, company: 'Big Bank', owner: 'diya', daysLate: '9', due: '2026-11-01' }];
+  } else if (sql.includes('FROM callingcalenders')) {
+    rows = [[1, 9], [2, 14], [3, 15], [4, 508]]
+      .map(([id, daysLate]) => ({ id, company: 'Big Bank', owner: 'diya', daysLate: String(daysLate), due: '2026-11-01' }));
+  }
   else if (sql.includes('FROM borrowercontactdetailes')) rows = [{ id: 1, emails: 'cfo@alpha.in; ops@alpha.in', company: 'Alpha Finance' }];
-  else if (sql.includes('FROM teammembers')) rows = [{ email: 'diya@ours.com' }];
+  else if (sql.includes('FROM teammembers')) rows = [{ name: 'Diya Shah', email: 'diya@ours.com' }];
   const text = JSON.stringify({ row_count: rows.length, rows });
   return new Response(`event: message\ndata: ${JSON.stringify({ result: { content: [{ type: 'text', text }] } })}\n\n`);
 }
@@ -106,14 +127,37 @@ const mail = {
   colleagueAnswered: [message(60, 'a@b.in', ME), message(40, 'sapna@ours.com', 'a@b.in')],
   newsletter: [message(60, 'hello@shop.com', ME, { 'List-Unsubscribe': '<https://shop.com>' })],
   robot: [message(60, 'no-reply@bank.com', ME)],
+  otp: [message(60, 'care@lender.in', ME, { Subject: 'Your OTP for login' })],
+  gemini: [message(60, 'Gemini <hello@google.com>', ME)],
+  naukri: [message(60, 'Naukri <info@naukri.com>', ME)],
+  alert: [message(60, 'care@shop.in', ME, { labels: ['INBOX', 'CATEGORY_UPDATES'] })],
+  contactInUpdates: [message(60, 'ops@alpha.in', ME, { labels: ['INBOX', 'CATEGORY_UPDATES'] })],
+  answeredUs: [message(90, ME, 'p@q.in', sent), message(60, 'p@q.in', ME, { labels: ['INBOX', 'CATEGORY_UPDATES'] })],
   internal: [message(90, ME, 'diya@ours.com', sent)],
+  stranger: [message(60, 'cold@sales.in', ME)],
+  wroteLongAgo: [message(60, 'old@friend.in', ME)],
+  onlyCopied: [message(60, 'cfo@alpha.in', 'someone@else.in', { Cc: ME })],
+  mailingList: [message(60, 'cfo@alpha.in', ME, { 'List-Id': '<news.alpha.in>' })],
 };
 const mailReads = [];
 const aiRequests = [];
+const localRequests = [];
+function fakeLocalAi(body, reply) {
+  localRequests.push(body);
+  const { ref } = JSON.parse(body.messages[1].content).activeProposals.nearest[0];
+  const content = JSON.stringify({ headline: 'Local answer.', insights: [], actions: [{ ref, reason: 'Late', nextStep: 'Call' }] });
+  return reply(200, { choices: [{ finish_reason: 'stop', message: { content } }] });
+}
 function fakeAi(body, headers, reply) {
   assert.equal(headers.Authorization, 'Bearer ai-key');
   aiRequests.push(body);
-  const { ref } = JSON.parse(body.input).activeProposals.nearest[0];
+  const input = JSON.parse(body.input);
+  if (input.people) {
+    const people = [...input.people.map(({ ref, name }) => ({ ref, pending: `${name} open`, done: 'd', next: 'n' })), { ref: 'P99' }];
+    const content = [{ type: 'output_text', text: JSON.stringify({ headline: 'Table.', people }) }];
+    return reply(200, { status: 'completed', output: [{ content }] });
+  }
+  const { ref } = input.activeProposals.nearest[0];
   const answer = {
     headline: 'One deal is late.', insights: ['Diya has one.'],
     actions: [{ ref, reason: 'Late', nextStep: 'Call' }, { ref: 'R999', reason: 'Made up', nextStep: 'x' }],
@@ -131,7 +175,8 @@ before(async () => {
     },
     google: { clientId: 'id', clientSecret: 'secret', redirectUri: 'http://api.test/cb' },
     crm: { url: 'http://crm.test/key' },
-    ai: { key: 'ai-key', model: 'test-model' },
+    whatsapp: { url: 'http://whatsapp.test/key' },
+    ai: { key: 'ai-key', model: 'test-model', local: { url: 'http://ollama.test/v1', key: 'ollama', model: 'x/qwen:1', contextTokens: 4096 } },
   }, { fetch: fakeGoogle });
   for (const t of ['tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
     await ctx.db.query(`DROP TABLE IF EXISTS ${t}`);
@@ -515,7 +560,7 @@ test('only admins see the CRM follow-ups, with every page and one name per perso
   assert.equal((await admin('GET', '/followups/crm')).status, 502);
   crmDown = false; // a failure is not remembered
   const { body } = await admin('GET', '/followups/crm');
-  assert.equal(body.items.length, 502);
+  assert.equal(body.items.length, 505);
   assert.equal(body.items.filter((i) => i.kind === 'hold').length, 500);
   assert.equal(body.items.find((i) => i.kind === 'call').owner, 'Diya Shah');
   assert.equal(body.items.find((i) => i.kind === 'active').daysLate, 5);
@@ -533,11 +578,12 @@ test('Gmail shows missed replies and follow-ups to its owner only', async () => 
   assert.equal(body.email, ME);
   assert.equal(body.checked, Object.keys(mail).length);
   const found = Object.fromEntries(body.items.map((i) => [i.id, i]));
-  assert.deepEqual(Object.keys(found).sort(), ['followup', 'outOfOffice', 'reply']);
+  assert.deepEqual(Object.keys(found).sort(), ['followup', 'outOfOffice', 'reply', 'wroteLongAgo']);
   assert.deepEqual(found.reply.person, { name: 'Rao, CFO', email: 'cfo@alpha.in', company: 'Alpha Finance' });
   assert.equal(found.reply.type, 'reply');
   assert.equal(found.reply.days, 2);
   assert.equal(found.reply.unread, true);
+  assert.equal(found.reply.link, 'https://mail.google.com/mail/?authuser=ben.mail%40gmail.com#all/reply');
   assert.equal(found.followup.type, 'follow_up');
   assert.deepEqual(found.followup.person, { name: 'New Person', email: 'new@alpha.in', company: 'Alpha Finance' });
 
@@ -552,6 +598,108 @@ test('Gmail shows missed replies and follow-ups to its owner only', async () => 
   assert.equal((await ben('GET', '/followups/gmail')).body.connected, false);
 });
 
+test('chores join tasks, CRM and mail; only admins see other people', async () => {
+  assert.equal((await anon('GET', '/chores')).status, 401);
+  const own = (await ben('GET', '/chores?days=7')).body;
+  assert.deepEqual(own.people.map((p) => p.user?.name), ['Ben']);
+  assert.deepEqual(own.people[0].chats.missed.map((c) => c.title), ['Client'], 'the person named in a chat sees it');
+  assert.equal((await asha('GET', '/chores')).body.people[0].chats.missed.length, 0, 'others do not');
+  assert.equal(own.gmail.connected, false);
+  assert.equal((await admin('GET', '/chores?days=3')).status, 400);
+  const { body } = await admin('GET', '/chores?days=7');
+  assert.equal(body.gmail.connected, false);
+  assert.ok(body.people.every((p) => p.name === 'Diya Shah' || p.key === 'none'), 'only the team in the CRM');
+  const diya = body.people.find((p) => p.name === 'Diya Shah');
+  assert.deepEqual(diya.crm.updated.map((i) => i.kind), ['discussion', 'deal']);
+  assert.deepEqual(diya.crm.late.map((i) => i.daysLate), [5, 9, 14], 'more than 2 weeks late is left out');
+
+  // The mailbox an admin connects also serves the others, but only with their own mail.
+  const url = new URL((await admin('GET', '/google/gmail/connect')).location);
+  await admin('GET', `/google/callback?state=${url.searchParams.get('state')}&code=${ME}`);
+  mail.forBen = [message(5, 'a@b.in', ME, { Subject: 'For Ben' })];
+  mail.forBen[0].snippet = 'Dear Ben, please call';
+  const { body: bens } = await ben('GET', '/chores');
+  assert.equal(bens.gmail.connected, true);
+  assert.deepEqual(bens.people.map((p) => p.emails.missed.map((m) => m.subject)), [['For Ben']]);
+  const everyone = (await admin('GET', '/chores')).body.people;
+  assert.ok(everyone.find((p) => p.key === 'none').emails.missed.length >= 1);
+  delete mail.forBen;
+  await admin('POST', '/google/gmail/disconnect');
+});
+
+test('the chores summary covers only people the reader may see', async () => {
+  assert.equal((await ben('GET', '/chores/summary')).body.summary, null);
+  const { body } = await ben('POST', '/chores/summary?person=user-1');
+  assert.deepEqual(body.people.map((p) => [p.name, p.pending]), [['Ben', 'Ben open']]);
+  assert.equal((await ben('GET', '/chores/summary')).body.summary.headline, 'Table.');
+  assert.equal((await ben('GET', '/chores/summary')).body.models.length, 1);
+  assert.equal((await ben('POST', '/chores/summary', { model: 'local' })).status, 400, 'only admins choose a model');
+  const all = (await admin('POST', '/chores/summary?days=7')).body;
+  assert.ok(all.people.some((p) => p.name === 'Diya Shah' && p.isOpen));
+  assert.ok(all.people.every((p) => p.name), 'made up people are dropped');
+  aiRequests.length = 0;
+});
+
+test('a long mailbox is read to the end in the background, until it is disconnected', async () => {
+  const planned = [];
+  let cancelled = 0;
+  let limited = false;
+  const listed = Array.from({ length: 250 }, (_, i) => ({ id: `t${i}`, historyId: '1' }));
+  const service = createGmailService({
+    gmail: { getConnection: async () => ({ email: ME, refreshToken: 'x' }), deleteConnection: async () => {} },
+    client: {
+      isConfigured: true, refreshAccessToken: async () => ({ accessToken: 'a' }), hasWrittenTo: async () => false,
+      listThreads: async () => {
+        if (limited) throw new GoogleError('Google: Quota exceeded', 403);
+        return { threads: listed, more: false };
+      }, getThread: async () => [],
+    },
+    users: { list: async () => [] }, crmService: { directory: async () => ({ contacts: [], team: [] }) }, cipher: { decrypt: (x) => x },
+    later: (run) => { planned.push(run); return () => { cancelled += 1; }; },
+  });
+  const state = async () => { const { checked, total, scanning } = await service.followups({ id: 1 }); return [checked, total, scanning]; };
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.deepEqual(await state(), [120, 250, true]);
+  limited = true;
+  planned.shift()();
+  await settle();
+  assert.deepEqual(await state(), [120, 250, true], 'a limit by Google only delays the rest');
+  limited = false;
+  planned.shift()();
+  await settle();
+  assert.deepEqual(await state(), [240, 250, true]);
+  planned.shift()();
+  await settle();
+  assert.deepEqual(await state(), [250, 250, false]);
+  assert.equal(planned.length, 0, 'nothing is planned when everything is read');
+
+  await service.disconnect({ id: 1 });
+  await state();
+  const before = cancelled;
+  await service.disconnect({ id: 1 });
+  assert.equal(cancelled, before + 1, 'disconnecting stops the next scan');
+});
+
+test('all pages of the conversation list are joined', async () => {
+  const pages = { first: { threads: [{ id: 'a' }, { id: 'b' }], nextPageToken: 'two' }, two: { threads: [{ id: 'b' }, { id: 'c' }] } };
+  const gmail = createGmailClient({ request: async (url) => pages[new URL(url).searchParams.get('pageToken') ?? 'first'] });
+  assert.deepEqual(await gmail.listThreads('t', 'q', 10), { threads: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], more: false });
+});
+
+test('mail belongs to whoever signed it or is greeted', () => {
+  const people = [{ key: 'd', name: 'Diya Shah', emails: ['diya@ours.com'] }, { key: 't', name: 'Tanu Rao', emails: ['shared@ours.com'] }];
+  const directory = createDirectory({ ours: ['shared@ours.com'], contacts: [{ emails: 'a@b.in', company: 'B' }] });
+  const now = Date.now();
+  const mailOf = (hours, from, to, text) => ({ labels: [], at: now - hours * 3_600_000, text, snippet: '', headers: { from, to, subject: 'Loan' } });
+  const of = (...messages) => choresIn({ id: 'x', messages }, directory, createNameFinder(people, 'shared@ours.com'), { since: now - 86_400_000, now });
+  const ask = mailOf(5, 'a@b.in', 'shared@ours.com', 'Dear Diya,\nPlease send the sheet.\nRegards, Tanu');
+  assert.deepEqual([of(ask).open.type, of(ask).open.names], ['reply', ['d']]);
+  const answered = of(ask, mailOf(2, 'shared@ours.com', 'a@b.in', 'Attached.\n\nThanks & Regards,\nDiya Shah'));
+  assert.equal(answered.open, null);
+  assert.deepEqual(answered.replies.map((r) => r.names), [['d']]);
+  assert.deepEqual(of(mailOf(5, 'a@b.in', 'shared@ours.com', 'Dear Sir')).open.names, [], 'the shared address names nobody');
+});
+
 test('the AI analysis is for admins and only names things from our data', async () => {
   assert.equal((await ben('POST', '/followups/analysis')).status, 403);
   assert.equal((await admin('GET', '/followups/analysis')).body.analysis, null);
@@ -563,6 +711,13 @@ test('the AI analysis is for admins and only names things from our data', async 
   assert.equal(aiRequests[0].store, false);
   assert.equal(JSON.parse(aiRequests[0].input).activeProposals.missed, 1);
   assert.equal((await admin('GET', '/followups/analysis')).body.analysis.headline, 'One deal is late.');
+
+  const local = await admin('POST', '/followups/analysis', { model: 'local' });
+  assert.equal(local.body.headline, 'Local answer.');
+  assert.deepEqual(local.body.model, { id: 'local', name: 'qwen (local)' });
+  assert.equal(localRequests[0].model, 'x/qwen:1');
+  assert.equal(aiRequests.length, 1, 'OpenAI is not asked');
+  assert.equal((await admin('POST', '/followups/analysis', { model: 'nope' })).status, 400);
 });
 
 test('password changes and deactivation end sessions; admins keep access', async () => {

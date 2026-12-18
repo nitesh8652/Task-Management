@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { requireAdmin, requireLogin } from './middleware/auth.js';
 import { notFound } from '../business/errors.js';
 
-export function createRoutes({ auth, users, tasks, notes, calendar, followups, authService }) {
+export function createRoutes({ auth, users, tasks, notes, calendar, followups, chores, authService }) {
   const router = Router();
   const passwordLimit = rateLimit({
     windowMs: 15 * 60_000,
@@ -68,6 +68,10 @@ export function createRoutes({ auth, users, tasks, notes, calendar, followups, a
   router.get('/followups/crm', requireAdmin, followups.crm);
   router.get('/followups/analysis', requireAdmin, followups.latestAnalysis);
   router.post('/followups/analysis', requireAdmin, analysisLimit, followups.analyse);
+
+  router.get('/chores', chores.overview); // the service limits non-admins to their own work
+  router.get('/chores/summary', chores.latestSummary);
+  router.post('/chores/summary', analysisLimit, chores.summarise);
 
   router.use(() => { throw notFound(); });
   return router;

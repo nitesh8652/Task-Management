@@ -10,7 +10,6 @@
   --color-muted: light-dark(#54698a, #9db0cb);
   --color-line: light-dark(#d3dff0, #293b57);
   --color-tint: light-dark(#eaf1ff, #1a2d49);
-  /* brand and danger-fill sit behind white text; brand-ink and danger are text colours */
   --color-brand: #1f6feb;
   --color-brand-hover: #1556bf;
   --color-brand-ink: light-dark(#1556bf, #8ab8ff);

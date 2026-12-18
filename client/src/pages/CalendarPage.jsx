@@ -27,7 +27,7 @@ function Category({ label, checked, onChange }) {
 export default function CalendarPage() {
   // The view and date live in the address, so reload and the back button work.
   const [params, setParams] = useSearchParams();
-  const view = Object.hasOwn(VIEWS, params.get('view')) ? params.get('view') : 'month';
+  const view = Object.hasOwn(VIEWS, params.get('view')) ? params.get('view') : 'day';
   // The calendar starts today: earlier days stay empty, and an earlier date in the address means today.
   const todayKey = dayKey(new Date());
   const today = useMemo(() => parseDay(todayKey), [todayKey]);

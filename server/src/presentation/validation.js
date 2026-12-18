@@ -72,5 +72,7 @@ export const schemas = {
   taskStatus: z.object({ status: z.enum(['on_progress', 'completed']) }),
   taskNote: z.object({ body: text('Note', 2000) }),
   personalNote: z.object({ title: text('Title', 160), body: optionalText(10_000) }),
+  chores: z.object({ days: z.enum(['1', '7']).default('1').transform(Number), person: z.string().max(40).default('') }),
+  analysis: z.object({ model: z.string().max(40).optional() }),
   markRead: z.object({ upToId: id }),
 };

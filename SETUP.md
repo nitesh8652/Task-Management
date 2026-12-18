@@ -89,14 +89,62 @@ planned calls, and mandates that end within 30 days. It is read again when the l
 
 - *Missed messages*: the last mail is from them, more than 24 hours ago.
 - *Missed follow-ups*: the last mail is from us, and nobody answered for 3 days.
-- Newsletters, no-reply senders, out-of-office mails and mail among the team do not count. An answer by a colleague
-  counts if the mailbox got a copy. Company names come from the CRM's contacts.
-- Only the last 30 days and the newest 500 conversations are used. Google limits reading, so one check reads up to
-  120 new conversations; **Check again** continues. Mail stays in the server's memory and is never saved.
+- The subject of each mail is a link that opens the conversation in Gmail.
+- One-time codes (OTP) and mail from job portals (Naukri and others), Google products and social networks never count.
+  Neither does anything Gmail sorts under *Promotions*, *Social*, *Updates* or *Forums*, even from a client.
+- Newsletters and mailing lists, no-reply senders, out-of-office mails and mail among the team do not count.
+- The sender must be known: their address or company domain is in the CRM, or this mailbox has sent them mail before.
+  Cold mail from strangers is hidden. Mail must be addressed *To* the team; a copy (*Cc*) does not count.
+  An answer by a colleague counts if the mailbox got a copy. Company names come from the CRM's contacts.
+- Only the last 14 days and the newest 2,000 conversations are used. Google limits reading, so one check reads up to
+  120 new conversations. The rest follows by itself, a minute after each check; the first time can take half an hour.
+  Mail stays in the server's memory and is never saved, so a restart of the server starts again.
 
-**Analyse with AI** (admins only). Set `AI_KEY` to an OpenAI key; `AI_MODEL` is optional. It runs only when someone
+**Analyse with AI** (admins only). Choose the model next to the button; `AI_DEFAULT` (`local` or
+`openai`) sets which one is chosen at first. For OpenAI set `AI_KEY`; `AI_MODEL` is optional.
+For a model on your own network (Ollama) set `AI_LOCAL_URL` and `AI_LOCAL_MODEL`; its data does not go to OpenAI.
+Ollama silently drops text beyond its context length, so the app sends only the nearest entries that fit in
+`AI_LOCAL_CONTEXT` (4096). To include more, raise `OLLAMA_CONTEXT_LENGTH` on the Ollama server and this value together.
+The analysis runs only when someone
 presses the button, at most 20 times an hour. It sends follow-ups with their comments and, if Gmail is connected, the
-names, subjects and previews of waiting mail to OpenAI. The last result is kept until the server restarts.
+names, subjects and previews of waiting mail to the chosen model. The last result is kept until the server restarts.
+
+## Chores
+
+The **Chores** page shows a person's day: what to do today, what is pending and what is done. Everyone sees their own;
+admins choose a name from the CRM's team list.
+It joins four sources and changes nothing in them:
+
+- **Tasks** of this app: added (given to anyone), completed, due today and late.
+- **CRM**: follow-ups and calls due today or late, mandates ending, and updates: deals, calls, discussions and approvals saved in the
+  period, by the time the CRM saved them. The CRM stores who *owns* a deal or call, not who typed the change, so an
+  update counts for the owner. Deals on hold are left out of the pending list.
+- Tasks and CRM follow-ups more than 2 weeks late are left out of the pending list and the AI summary.
+- **Gmail** that an admin connected on the Follow-ups page, so connect the shared mailbox there, not a private one:
+  each person sees the subject, sender and preview of mail in it that is theirs. With several admins, the mailbox connected
+  first is used, but an admin who connected one sees their own. A mail belongs to
+  whoever signed it (*Regards, Diya*) or is greeted (*Dear Diya*), otherwise to the address it was sent to or from; the
+  newest mail that names someone decides. Green is replied, red is not answered. Mail without a name is under
+  *No one named*. To find the names, the server reads the text of each mail; it is kept in memory only.
+
+- **WhatsApp** of the team's shared number: set `WHATSAPP_MCP_URL` in `.env` to the address of its read-only MCP server.
+  The address contains its access key, so treat it like a password. The last 14 days of up to 200 chats are read, and an
+  open page updates every minute. Nothing can be sent, and messages stay in the server's memory.
+  - *Pending*: the last message is theirs. "Ok", "Thank you", emojis and one-time codes do not count.
+  - *Remind* (under *To do today*): the last message is ours, and nobody answered for 3 days.
+  - *Done*: chats we answered in the period.
+  - WhatsApp does not say which colleague wrote. A chat belongs to the team member named in its newest message that names
+    one. Otherwise the company decides, found by the phone number in the CRM, the saved chat name or the messages: the
+    chat goes to that company's owner in the CRM. Everything else is under *No one named*.
+  - Admins see every chat, including private ones on that number. Others see the chats that belong to them.
+
+The page lists what is pending and done in Gmail, WhatsApp and the CRM separately, and each entry names its
+source. The AI summary names the source too.
+
+**Write summary** lets AI say what is pending and what is not for the chosen person. It gets the numbers and a few company names, mail subjects and names of WhatsApp chats, but no chat messages. It uses the model in
+`AI_DEFAULT`; only admins can choose another. It counts towards the 20 analyses an hour.
+
+People are matched by email, then by name, so use the same name here and in the CRM.
 
 ## Who can do what
 
@@ -108,7 +156,7 @@ names, subjects and previews of waiting mail to OpenAI. The last result is kept 
 | Read the task's notes | yes | yes | yes | |
 | Edit, reassign, delete | | yes | yes | |
 
-Everyone can create tasks and connect their own Google Calendar and Gmail. Only admins see the CRM and the AI analysis. Personal notes are visible only to their owner.
+Everyone can create tasks and connect their own Google Calendar and Gmail. Only admins see the whole CRM, the AI analysis and other people's chores. Personal notes are visible only to their owner.
 
 ## The four layers (`server/src`)
 

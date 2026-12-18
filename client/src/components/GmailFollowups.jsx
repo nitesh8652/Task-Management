@@ -2,7 +2,9 @@ import { CircleCheck, MailCheck, RefreshCw, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { formatDateTime, formatDays, plainText } from '../lib/format.js';
+import { useSession } from '../lib/session.js';
 import { useLoad } from '../lib/useLoad.js';
+import { usePolling } from '../lib/usePolling.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { FilterTabs } from './FilterTabs.jsx';
 import { Button, Empty, ErrorMessage, Loading } from './ui.jsx';
@@ -19,7 +21,12 @@ function Mail({ item }) {
           {name || email}
           {company && <span className="font-normal text-muted"> from {company}</span>}
         </p>
-        <p className="mt-1 text-sm font-medium break-words">{item.subject}</p>
+        <p className="mt-1 text-sm font-medium break-words">
+          <a href={item.link} target="_blank" rel="noreferrer" title="Open in Gmail"
+            className="text-brand-ink underline underline-offset-2 hover:no-underline">
+            {item.subject}<span className="sr-only"> (opens in Gmail)</span>
+          </a>
+        </p>
         {item.snippet && <p className="mt-0.5 line-clamp-2 text-sm break-words text-muted">{plainText(item.snippet)}</p>}
       </div>
       <p className="shrink-0 text-sm sm:text-right">
@@ -30,9 +37,11 @@ function Mail({ item }) {
   );
 }
 
-/** Shows who is waiting in the person's own Gmail. Nothing can be opened, sent or changed here. */
+/** Shows who is waiting in the person's own Gmail. Mail opens in Gmail; nothing can be sent or changed here. */
 export function GmailFollowups({ signInError }) {
+  const { user } = useSession();
   const { data, error, reload } = useLoad('/followups/gmail');
+  usePolling(reload, Boolean(data?.scanning));
   const [type, setType] = useState('reply');
   const [limit, setLimit] = useState(PAGE);
   const rescan = useSubmit(async () => {
@@ -77,7 +86,8 @@ export function GmailFollowups({ signInError }) {
           <div className="rounded-lg border border-line bg-surface p-5">
             <p className="max-w-2xl text-sm text-muted">
               Connect your Gmail to see who is waiting for your answer and who has not answered you. The app only reads the
-              last 30 days. It cannot send, change or delete mail, and only you see the result here.
+              last 14 days. It cannot send, change or delete mail, and only you see the result here.
+              {user.role === 'admin' && ' Connect the team’s shared mailbox: on the Chores page, each person sees the mail in it that is theirs.'}
             </p>
             {data.configured ? (
               <a href="/api/google/gmail/connect"
@@ -98,7 +108,7 @@ export function GmailFollowups({ signInError }) {
               {type === 'reply'
                 ? `${peopleIn(replies)} people wrote to you more than a day ago and have no answer.`
                 : `${peopleIn(followUps)} people have not answered your mail for 3 days or more.`}
-              {unchecked > 0 && ` ${data.checked} of ${data.total} conversations are checked so far. Check again in a minute for the rest.`}
+              {unchecked > 0 && ` ${data.checked} of ${data.total} conversations are checked so far. The rest follows by itself.`}
               {data.more && ` Only the newest ${data.total} conversations are included.`}
             </p>
             {shown.length === 0 && <Empty icon={CircleCheck} title="Nothing missed">No one is waiting in the conversations checked.</Empty>}

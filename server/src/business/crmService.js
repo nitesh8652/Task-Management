@@ -32,9 +32,10 @@ export function createCrmService({ crm, log = console }) {
     return { items: unifyOwners(lists.flat()).sort((a, b) => b.daysLate - a.daysLate), loadedAt: new Date().toISOString() };
   }, FRESH_MS);
   const loadDirectory = remember(async () => {
-    const [contacts, team] = await Promise.all([crm.contacts(), crm.teamEmails()]);
-    return { contacts, team };
+    const [contacts, team, phones, companies] = await Promise.all([crm.contacts(), crm.team(), crm.phones(), crm.companies()]);
+    return { contacts, phones, companies, team: team.map((m) => m.email).filter(Boolean), members: team };
   }, DIRECTORY_FRESH_MS);
+  const loadUpdates = remember(() => crm.recentUpdates(), FRESH_MS);
 
   return {
     /** Every open follow-up: { id, kind, company, lender, owner, status, pendingWith, comment, due, daysLate, updatedOn }. */
@@ -48,14 +49,26 @@ export function createCrmService({ crm, log = console }) {
       }
     },
 
+    /** Deals, calls, discussions and approvals saved in the last 7 days. */
+    async recentUpdates() {
+      if (!crm.isConfigured) return [];
+      try {
+        return await loadUpdates();
+      } catch (err) {
+        log.error(`Reading the CRM updates failed: ${err.message}`);
+        throw new AppError(502, 'The CRM could not be reached. Please try again.');
+      }
+    },
+
     /** Known addresses. Gmail also works without the CRM, only without company names. */
     async directory() {
-      if (!crm.isConfigured) return { contacts: [], team: [] };
+      const empty = { contacts: [], phones: [], companies: [], team: [], members: [] };
+      if (!crm.isConfigured) return empty;
       try {
         return await loadDirectory();
       } catch (err) {
         log.error(`Reading the CRM contacts failed: ${err.message}`);
-        return { contacts: [], team: [] };
+        return empty;
       }
     },
   };
