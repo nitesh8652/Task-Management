@@ -12,7 +12,8 @@ export default function LoginPage({ needsSetup }) {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
   const { submit, busy, error } = useSubmit(async () => {
-    const { user } = await api.post(needsSetup ? '/auth/setup' : '/auth/login', form);
+    const { user } = await api.post(needsSetup ? '/auth/setup' : '/auth/login',
+      needsSetup ? form : { login: form.email, password: form.password });
     start(user);
   });
 
@@ -27,13 +28,13 @@ export default function LoginPage({ needsSetup }) {
         <p className="mt-2 text-muted">
           {needsSetup
             ? 'You are the first one here. As admin you add the rest of the team.'
-            : 'Use the email and password your admin gave you.'}
+            : 'Use the email or name, and the password, your admin gave you.'}
         </p>
         <form className="mt-8 space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           {needsSetup && (
             <Field label="Name" autoComplete="name" required maxLength={80} value={form.name} onChange={set('name')} />
           )}
-          <Field label="Email" type="email" autoComplete="username" required value={form.email} onChange={set('email')} />
+          <Field label={needsSetup ? 'Email' : 'Email or name'} type={needsSetup ? 'email' : 'text'} autoComplete="username" required value={form.email} onChange={set('email')} />
           <Field label="Password" type="password" required
             autoComplete={needsSetup ? 'new-password' : 'current-password'}
             minLength={needsSetup ? 8 : undefined}

@@ -1,6 +1,7 @@
-import { Pencil, UserPlus } from 'lucide-react';
+import { Pencil, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar } from '../components/Avatar.jsx';
+import { ConfirmDelete } from '../components/ConfirmDelete.jsx';
 import { NameTag } from '../components/NameTag.jsx';
 import { Button, ErrorMessage, Field, IconButton, Loading, Modal, ModalActions, PageHeader } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -30,8 +31,10 @@ function PersonForm({ person, isMe, onClose, onSaved }) {
     <Modal title={person ? `Edit ${person.name}` : 'Add a person'} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <Field label="Name" required maxLength={80} autoComplete="off" value={form.name} onChange={set('name')} />
-        <Field label="Email" type="email" required autoComplete="off" value={form.email} onChange={set('email')}
-          hint="Used to log in. Calendar invitations also go here, so use their Gmail address." />
+        <Field label="Email (optional)" type="email" autoComplete="off" value={form.email} onChange={set('email')}
+          hint={form.email
+            ? 'Used to log in. Calendar invitations also go here, so use their Gmail address.'
+            : `Without an email they log in with their name${form.name.trim() ? `: ${form.name.trim()}` : ''}. They get no calendar invitations.`} />
         {!isMe && (
           <>
             <Field label={person ? 'New password' : 'Password'} type="password" autoComplete="new-password" minLength={8}
@@ -64,6 +67,7 @@ export default function TeamPage() {
   const { user } = useSession();
   const { data, error, reload } = useLoad('/users');
   const [dialog, setDialog] = useState(null); // { person }
+  const [deleting, setDeleting] = useState(null); // a person
   return (
     <>
       <PageHeader title="Team">
@@ -78,16 +82,27 @@ export default function TeamPage() {
               <Avatar user={person} className={`size-10 ${person.active ? '' : 'opacity-40 grayscale'}`} />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold"><NameTag user={person} />{person.id === user.id && ' (me)'}</p>
-                <p className="mt-1 truncate text-sm text-muted">{person.email}</p>
+                <p className="mt-1 truncate text-sm text-muted">{person.email ?? 'No email, logs in with their name'}</p>
                 <p className="truncate text-xs text-muted">{colorOf(person).label}</p>
               </div>
               <span className={`text-sm ${person.active ? 'text-muted' : 'text-danger'}`}>
                 {!person.active ? 'Deactivated' : person.role === 'admin' ? 'Admin' : 'Employee'}
               </span>
               <IconButton icon={Pencil} label={`Edit ${person.name}`} onClick={() => setDialog({ person })} />
+              {person.id === user.id
+                ? <span className="size-9 shrink-0" />
+                : <IconButton icon={Trash2} label={`Delete ${person.name}`} onClick={() => setDeleting(person)} />}
             </li>
           ))}
         </ul>
+      )}
+      {deleting && (
+        <ConfirmDelete title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)}
+          onConfirm={async () => { await api.delete(`/users/${deleting.id}`); setDeleting(null); reload(); }}>
+          They can no longer log in and disappear from the team, and their Google accounts are disconnected. Their tasks stay
+          under their name, so give open ones to someone else. This cannot be undone. To pause someone, edit them and turn
+          off &quot;Can log in and receive tasks&quot; instead.
+        </ConfirmDelete>
       )}
       {dialog && (
         <PersonForm person={dialog.person} isMe={dialog.person?.id === user.id}

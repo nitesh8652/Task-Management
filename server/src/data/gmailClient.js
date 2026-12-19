@@ -32,9 +32,7 @@ export function createGmailClient(auth) {
   });
   return {
     isConfigured: auth.isConfigured,
-    // The person may want another account here than for their calendar.
-    authorizationUrl: (state) => auth.authorizationUrl(state, SCOPE, 'select_account consent'),
-    exchangeCode: auth.exchangeCode,
+    scope: SCOPE,
     refreshAccessToken: auth.refreshAccessToken,
 
     /** Newest conversations first: { threads: [{ id, historyId }], more }. historyId changes with every new message. */

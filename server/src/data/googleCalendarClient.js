@@ -17,8 +17,7 @@ export function createGoogleCalendarClient(auth) {
 
   return {
     isConfigured: auth.isConfigured,
-    authorizationUrl: (state) => auth.authorizationUrl(state, SCOPE),
-    exchangeCode: auth.exchangeCode,
+    scope: SCOPE,
     refreshAccessToken: auth.refreshAccessToken,
 
     /** Safe to repeat: the event id is ours, so a retry never creates a duplicate. */

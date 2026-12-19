@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isSignInExpired } from '../data/googleAuthClient.js';
 import { badRequest } from './errors.js';
 
 const STATUS_LABEL = { pending: 'Pending', on_progress: 'On progress', completed: 'Completed' };
@@ -186,6 +187,7 @@ export function createCalendarService({ db, calendar, tasks, google, cipher, log
   }
 
   return {
+    scope: google.scope,
     sync,
     as,
     activeConnection,
@@ -197,7 +199,7 @@ export function createCalendarService({ db, calendar, tasks, google, cipher, log
     async status(actor) {
       const [connection, waiting] = await Promise.all([calendar.getConnection(actor.id), calendar.pendingSummary(actor.id)]);
       return {
-        configured: google.isConfigured,
+        expired: Boolean(connection) && await as(connection, () => false).catch(isSignInExpired),
         connected: Boolean(connection),
         email: connection?.email,
         connectedAt: connection?.connectedAt,
@@ -206,13 +208,7 @@ export function createCalendarService({ db, calendar, tasks, google, cipher, log
       };
     },
 
-    authorizationUrl(state) {
-      if (!google.isConfigured) throw badRequest('Google Calendar is not set up on the server yet.');
-      return google.authorizationUrl(state);
-    },
-
-    async connect(actor, code) {
-      const { refreshToken, scope, email } = await google.exchangeCode(code);
+    async connect(actor, { refreshToken, scope, email }) {
       if (!refreshToken || !scope.includes('calendar.events')) {
         throw badRequest('Google did not grant calendar access. Try again and allow it.');
       }

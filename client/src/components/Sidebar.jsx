@@ -1,4 +1,4 @@
-import { BellRing, CalendarDays, ChevronsUpDown, ClipboardCheck, Inbox, KeyRound, LayoutList, ListChecks, LogOut, Menu, NotebookPen, Users, X } from 'lucide-react';
+import { BellRing, CalendarDays, ChevronsUpDown, ClipboardCheck, Inbox, KeyRound, LayoutList, ListChecks, LogOut, Menu, NotebookPen, Plug, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { colorOf } from '../lib/colors.js';
@@ -17,6 +17,7 @@ const LINKS = [
   { to: '/followups', label: 'Follow-ups', icon: BellRing },
   { to: '/notes', label: 'My notes', icon: NotebookPen },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/connections', label: 'Connections', icon: Plug },
 ];
 const ADMIN_LINKS = [{ to: '/team', label: 'Team', icon: Users }];
 
@@ -97,7 +98,7 @@ function UserMenu() {
         <Avatar user={user} className="size-9" />
         <span className="min-w-0 flex-1">
           <NameTag user={user} className="inline-block max-w-full truncate align-top text-sm" />
-          <span className="mt-0.5 block truncate text-xs text-muted">{user.email}</span>
+          <span className="mt-0.5 block truncate text-xs text-muted">{user.email ?? 'No email'}</span>
         </span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
       </button>

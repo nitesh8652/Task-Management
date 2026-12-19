@@ -6,6 +6,8 @@ const optionalText = (max) => z.string().trim().max(max, 'This text is too long.
 const password = z.string().min(8, 'Use at least 8 characters for the password.')
   .refine((p) => Buffer.byteLength(p) <= 72, 'This password is too long.');
 const email = z.string().trim().toLowerCase().max(190).pipe(z.email('Enter a valid email address.'));
+const optionalEmail = z.string().trim().toLowerCase().max(190).transform((text) => text || null)
+  .pipe(z.email('Enter a valid email address.').nullable());
 const id = z.coerce.number().int().positive();
 const status = z.enum(['pending', 'on_progress', 'completed']);
 const role = z.enum(['admin', 'employee']);
@@ -38,11 +40,11 @@ const eventDetails = {
 export const schemas = {
   id,
   setup: z.object({ name: text('Name', 80), email, password }),
-  login: z.object({ email: z.string().trim().toLowerCase().max(190), password: z.string().max(200) }),
+  login: z.object({ login: z.string().max(190), password: z.string().max(200) }),
   changePassword: z.object({ currentPassword: z.string().max(200), newPassword: password }),
-  createUser: z.object({ name: text('Name', 80), email, password, role: role.default('employee') }),
+  createUser: z.object({ name: text('Name', 80), email: optionalEmail.default(null), password, role: role.default('employee') }),
   updateUser: z.object({
-    name: text('Name', 80), email, role, active: z.boolean(), password,
+    name: text('Name', 80), email: optionalEmail, role, active: z.boolean(), password,
   }).partial(),
   listTasks: z.object({
     scope,
@@ -72,7 +74,11 @@ export const schemas = {
   taskStatus: z.object({ status: z.enum(['on_progress', 'completed']) }),
   taskNote: z.object({ body: text('Note', 2000) }),
   personalNote: z.object({ title: text('Title', 160), body: optionalText(10_000) }),
-  chores: z.object({ days: z.enum(['1', '7']).default('1').transform(Number), person: z.string().max(40).default('') }),
+  chores: z.object({
+    person: z.string().max(40).default(''), fresh: z.literal('1').optional().transform(Boolean),
+  }),
   analysis: z.object({ model: z.string().max(40).optional() }),
+  googleTarget: z.enum(['both', 'calendar', 'gmail']),
+  googleService: z.enum(['calendar', 'gmail']),
   markRead: z.object({ upToId: id }),
 };

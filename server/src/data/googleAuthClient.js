@@ -10,6 +10,9 @@ export class GoogleError extends Error {
   }
 }
 
+/** Google no longer accepts the saved sign-in: it expired, or the person withdrew it. */
+export const isSignInExpired = (err) => err instanceof GoogleError && (err.status === 401 || err.code === 'invalid_grant');
+
 /** Google sign-in and requests, shared by Calendar and Gmail. `fetch` is injectable for tests. */
 export function createGoogleAuthClient({ clientId, clientSecret, redirectUri }, fetch = globalThis.fetch) {
   async function request(url, options) {
@@ -39,14 +42,15 @@ export function createGoogleAuthClient({ clientId, clientSecret, redirectUri }, 
     isConfigured: Boolean(clientId && clientSecret && redirectUri),
     request,
 
-    authorizationUrl(state, scope, prompt = 'consent') {
+    authorizationUrl(state, scope) {
       return `${AUTH_URL}?${new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: `openid email ${scope}`,
         access_type: 'offline',
-        prompt, // without "consent" Google omits the refresh token on reconnect
+        // Lets people choose another account. Without "consent" Google omits the refresh token on reconnect.
+        prompt: 'select_account consent',
         state,
       })}`;
     },

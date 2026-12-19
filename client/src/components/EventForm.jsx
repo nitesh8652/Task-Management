@@ -99,7 +99,7 @@ export function EventForm({ event, startAt, header, onClose, onSaved }) {
       : await api.post('/google/events', body));
   });
 
-  const suggestions = (people.data ?? []).filter((p) => p.active && p.id !== user.id && !form.guests.includes(p.email));
+  const suggestions = (people.data ?? []).filter((p) => p.active && p.email && p.id !== user.id && !form.guests.includes(p.email));
   const timeInput = form.allDay ? 'date' : 'datetime-local';
 
   return (

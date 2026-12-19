@@ -1,8 +1,8 @@
-import { CircleCheck, MailCheck, RefreshCw, Unplug } from 'lucide-react';
+import { CircleCheck, Plug, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { formatDateTime, formatDays, plainText } from '../lib/format.js';
-import { useSession } from '../lib/session.js';
 import { useLoad } from '../lib/useLoad.js';
 import { usePolling } from '../lib/usePolling.js';
 import { useSubmit } from '../lib/useSubmit.js';
@@ -38,18 +38,13 @@ function Mail({ item }) {
 }
 
 /** Shows who is waiting in the person's own Gmail. Mail opens in Gmail; nothing can be sent or changed here. */
-export function GmailFollowups({ signInError }) {
-  const { user } = useSession();
+export function GmailFollowups() {
   const { data, error, reload } = useLoad('/followups/gmail');
   usePolling(reload, Boolean(data?.scanning));
   const [type, setType] = useState('reply');
   const [limit, setLimit] = useState(PAGE);
   const rescan = useSubmit(async () => {
     await api.get('/followups/gmail?fresh=1');
-    await reload();
-  });
-  const disconnect = useSubmit(async () => {
-    await api.post('/google/gmail/disconnect');
     await reload();
   });
 
@@ -73,28 +68,23 @@ export function GmailFollowups({ signInError }) {
         {data?.connected && (
           <div className="flex gap-2">
             <Button variant="quiet" icon={RefreshCw} busy={rescan.busy} onClick={() => rescan.submit()}>Check again</Button>
-            <Button variant="quiet" icon={Unplug} busy={disconnect.busy} onClick={() => disconnect.submit()}>Disconnect</Button>
           </div>
         )}
       </div>
       <div className="space-y-4">
-        <ErrorMessage>{!data?.connected && signInError}</ErrorMessage>
         <ErrorMessage onRetry={reload}>{error}</ErrorMessage>
-        <ErrorMessage>{data?.error || rescan.error || disconnect.error}</ErrorMessage>
+        <ErrorMessage>{data?.error || rescan.error}</ErrorMessage>
         {!data && !error && <Loading />}
         {data && !data.connected && (
           <div className="rounded-lg border border-line bg-surface p-5">
             <p className="max-w-2xl text-sm text-muted">
               Connect your Gmail to see who is waiting for your answer and who has not answered you. The app only reads the
               last 14 days. It cannot send, change or delete mail, and only you see the result here.
-              {user.role === 'admin' && ' Connect the team’s shared mailbox: on the Chores page, each person sees the mail in it that is theirs.'}
             </p>
-            {data.configured ? (
-              <a href="/api/google/gmail/connect"
-                className="mt-4 inline-flex h-10 items-center gap-2 rounded-md bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover">
-                <MailCheck className="size-4" aria-hidden />Connect Gmail
-              </a>
-            ) : <p className="mt-4 text-sm">Google is not set up on the server yet. SETUP.md explains how.</p>}
+            <Link to="/connections"
+              className="mt-4 inline-flex h-10 items-center gap-2 rounded-md bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover">
+              <Plug className="size-4" aria-hidden />Open Connections
+            </Link>
           </div>
         )}
         {data?.connected && !data.error && (

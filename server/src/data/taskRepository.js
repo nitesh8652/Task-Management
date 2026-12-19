@@ -1,4 +1,4 @@
-import { colorIndex } from './userRepository.js';
+import { colorIndex, emailOf } from './userRepository.js';
 
 const JOINS = `
   FROM tm_tasks t
@@ -10,7 +10,7 @@ const SELECT = `
          t.calendar_synced_at AS calendarSyncedAt,
          c.id AS creatorId, c.name AS creatorName, c.avatar_seed AS creatorAvatar,
          ${colorIndex('c')} AS creatorColor,
-         a.id AS assigneeId, a.name AS assigneeName, a.avatar_seed AS assigneeAvatar, a.email AS assigneeEmail,
+         a.id AS assigneeId, a.name AS assigneeName, a.avatar_seed AS assigneeAvatar, ${emailOf('a')} AS assigneeEmail,
          ${colorIndex('a')} AS assigneeColor
   ${JOINS}`;
 
@@ -66,12 +66,8 @@ export function createTaskRepository(db) {
       const { sql, params } = where(filter);
       return (await db.query(`${SELECT}${sql} ORDER BY t.due_at, t.id`, params)).map(toTask);
     },
-    /** Open tasks, and those handed over or completed since a moment. */
-    async listActivity(since) {
-      const rows = await db.query(
-        `${SELECT} WHERE t.status <> 'completed' OR t.assigned_at >= ? OR t.completed_at >= ? ORDER BY t.due_at, t.id`,
-        [since, since]);
-      return rows.map(toTask);
+    async listOpen() {
+      return (await db.query(`${SELECT} WHERE t.status <> 'completed' ORDER BY t.due_at, t.id`)).map(toTask);
     },
     async countByStatus(filter) {
       const { sql, params } = where({ ...filter, status: undefined });

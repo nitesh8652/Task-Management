@@ -1,9 +1,8 @@
-import { CalendarPlus, ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight, Plug, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { KINDS, MonthView, TimeGridView } from '../components/CalendarViews.jsx';
 import { EventDialogs, KindSwitch, timeOf } from '../components/EventDialogs.jsx';
-import { GoogleSync } from '../components/GoogleSync.jsx';
 import { NameTag } from '../components/NameTag.jsx';
 import { Notice, TaskDialogs } from '../components/TaskDialogs.jsx';
 import { Button, ErrorMessage, IconButton, inputClass, Loading } from '../components/ui.jsx';
@@ -40,8 +39,6 @@ export default function CalendarPage() {
   const [notice, setNotice] = useState('');
   const [moving, setMoving] = useState(null); // { id, start }: shown at its new time while saving
   const [moveError, setMoveError] = useState(null);
-  const backFromGoogle = params.has('connected') || params.has('error');
-  const [syncOpen, setSyncOpen] = useState(backFromGoogle);
 
   const date = useMemo(() => parseDay(dateKey), [dateKey]);
   const days = useMemo(() => daysOf(view, date), [view, date]);
@@ -161,7 +158,10 @@ export default function CalendarPage() {
             <option value="all">All tasks</option>
           </select>
         </div>
-        <Button variant="quiet" icon={RefreshCw} className="sm:ml-auto" onClick={() => setSyncOpen(true)}>Google sync</Button>
+        <Link to="/connections"
+          className="inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold text-brand-ink hover:bg-tint sm:ml-auto">
+          <Plug className="size-4" aria-hidden />Google connection
+        </Link>
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -209,12 +209,6 @@ export default function CalendarPage() {
       ) : (
         <TaskDialogs dialog={newest ? { ...dialog, task: newest } : dialog} formHeader={kindSwitch}
           onOpen={setDialog} onClose={close} onDone={finish} onChanged={reload} />
-      )}
-      {syncOpen && (
-        <GoogleSync
-          signInError={params.get('error')}
-          onClose={() => { setSyncOpen(false); reloadEvents(); if (backFromGoogle) show(view, date); }}
-        />
       )}
     </>
   );

@@ -45,12 +45,15 @@ function toView(event, context) {
     meetLink: meetLinkOf(event),
     creator: creatorOf(event, context),
     organizer: event.organizer?.displayName ?? event.organizer?.email ?? '',
+    organizerEmail: event.organizer?.email ?? null,
     guests: attendees.map(({ email, displayName, responseStatus, self, organizer }) => ({
       email, name: displayName, response: responseStatus, self: Boolean(self), organizer: Boolean(organizer),
     })),
     // Set only when someone else invited this person.
     myResponse: event.organizer?.self ? null : attendees.find((a) => a.self)?.responseStatus ?? null,
     canEdit: isEditable(event),
+    // Not focus time, a working location, out of office or a birthday.
+    isMeeting: (event.eventType ?? 'default') === 'default',
   };
 }
 
@@ -72,7 +75,7 @@ function friendly(err) {
   if (!(err instanceof GoogleError)) return err;
   // Not 401: that would sign the person out of this app.
   if (err.status === 401 || err.code === 'invalid_grant') {
-    return conflict('Your Google connection has expired. Open Google sync, disconnect, and connect again.');
+    return conflict('Your Google connection has expired. Sign in again under Connections.');
   }
   if (err.status === 404 || err.status === 410) return notFound('This event is no longer in your Google Calendar.');
   return new AppError(502, err.message);
@@ -102,7 +105,7 @@ export function createEventService({ calendar, users, google, calendarService })
     return event;
   }
 
-  return {
+  const service = {
     /** Events between two times, without those that belong to tasks: the calendar shows the tasks themselves. */
     async list(actor, { from, to }) {
       if (!google.isConfigured || !(await calendarService.activeConnection(actor.id))) {
@@ -161,5 +164,21 @@ export function createEventService({ calendar, users, google, calendarService })
       await loadEditable(call, id);
       await call((token) => google.deleteEvent(token, id));
     }),
+
+    /**
+     * Meetings in the actor's own calendar that concern this person: all of them when both use the same Google account,
+     * otherwise those the person made or is invited to. Nobody else's calendar is read. Null without a connected calendar.
+     */
+    async meetingsOf(actor, userId, range) {
+      const { connected, events } = await service.list(actor, range);
+      if (!connected) return null;
+      const accounts = await calendar.googleAccounts();
+      const accountOf = (id) => accounts.find((a) => a.userId === id)?.email;
+      const theirs = accountOf(userId);
+      const shared = userId === actor.id || (theirs && sameEmail(theirs, accountOf(actor.id)));
+      return events.filter((e) => e.isMeeting && e.myResponse !== 'declined'
+        && (shared || (theirs && (sameEmail(e.organizerEmail, theirs) || e.guests.some((g) => sameEmail(g.email, theirs))))));
+    },
   };
+  return service;
 }

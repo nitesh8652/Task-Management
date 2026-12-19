@@ -1,9 +1,10 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { badRequest, forbidden, unauthorized } from './errors.js';
+import { toLogin } from './userService.js';
 
 export const SESSION_DAYS = 7;
-// Compared against when the email is unknown, so response time doesn't reveal who has an account.
+// Compared against when the login is unknown, so response time doesn't reveal who has an account.
 const DUMMY_HASH = bcrypt.hashSync('unused', 12);
 
 export function createAuthService({ db, users, userService, secret }) {
@@ -28,10 +29,11 @@ export function createAuthService({ db, users, userService, secret }) {
       return session(id);
     },
 
-    async login({ email, password }) {
-      const user = await users.findCredentials({ email });
+    /** `login` is the person's email or, if they have none, their name. */
+    async login({ login, password }) {
+      const user = await users.findCredentials({ login: toLogin(login) });
       const matches = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
-      if (!user || !matches || !user.active) throw unauthorized('Wrong email or password.');
+      if (!user || !matches || !user.active) throw unauthorized('Wrong email, name or password.');
       return { user: publicUser(user), token: sign(user) };
     },
 

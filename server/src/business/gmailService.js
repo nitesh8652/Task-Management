@@ -1,4 +1,5 @@
-import { GoogleError } from '../data/googleAuthClient.js';
+import { GoogleError, isSignInExpired } from '../data/googleAuthClient.js';
+import { refusalIn } from './declineDetector.js';
 import { AppError, badRequest, conflict } from './errors.js';
 
 const QUERY = 'newer_than:14d -in:chats -category:promotions -category:social -category:updates -category:forums';
@@ -27,8 +28,7 @@ const domainOf = (email) => email.slice(email.lastIndexOf('@') + 1);
 
 const isRobot = (email) => ROBOT.test(email) || SERVICE_DOMAIN.test(domainOf(email));
 /** A one-time code (OTP), which nobody has to answer. */
-export const isCodeText = (text) => CODE_PREVIEW.test(text ?? '');
-const isCode = ({ headers, snippet }) => CODE_SUBJECT.test(headers.subject ?? '') || isCodeText(snippet);
+const isCode = ({ headers, snippet }) => CODE_SUBJECT.test(headers.subject ?? '') || CODE_PREVIEW.test(snippet ?? '');
 
 /** '"Rao, A" <a@x.com>, b@y.com' -> [{ name, email }] */
 export function parseAddresses(header = '') {
@@ -99,9 +99,23 @@ function strangerIn(thread, directory) {
   return last && !last.sent && !last.ignored && last.from.email && !directory.isKnown(last.from.email) ? last.from.email : null;
 }
 
+const textOf = (message) => message.text || message.snippet;
+const verdictKey = (thread, message) => `${thread.id}|${message.at}`;
+
+/**
+ * Whether the deal was refused, so nobody will answer any more: in the newest mail from them, or in ours after it.
+ * Our thanks for a refusal do not reopen it, a new mail from them does. refused: what the AI found, by verdictKey.
+ */
+function isRefused(thread, messages, refused) {
+  const theirs = messages.findLastIndex((m) => !m.sent);
+  return messages.slice(Math.max(theirs, 0)).some((m) => refusalIn(textOf(m)))
+    || (theirs >= 0 && refused.get(verdictKey(thread, messages[theirs])) === true);
+}
+
 /** What is missing in a conversation: { type: 'reply' | 'follow_up', ... }, or null when nothing is. */
-export function missedIn(thread, directory, now, replyDueHours = REPLY_DUE_HOURS) {
-  const last = realMessages(thread, directory).at(-1);
+export function missedIn(thread, directory, now, { replyDueHours = REPLY_DUE_HOURS, refused = new Map() } = {}) {
+  const messages = realMessages(thread, directory);
+  const last = messages.at(-1);
   if (!last) return null;
   // Cold mail from strangers is left out.
   if (!last.sent && (last.ignored || !directory.isKnown(last.from.email))) return null;
@@ -111,6 +125,7 @@ export function missedIn(thread, directory, now, replyDueHours = REPLY_DUE_HOURS
     ? parseAddresses(last.headers.to).find(({ email }) => !directory.isOurs(email) && !isRobot(email))
     : last.from;
   if (!person?.email) return null; // mail among ourselves
+  if (isRefused(thread, messages, refused)) return null;
   return {
     id: thread.id,
     type: last.sent ? 'follow_up' : 'reply',
@@ -151,30 +166,19 @@ export function createNameFinder(people, sharedEmail) {
   };
 }
 
-/** One conversation for the chores page: answers since `since`, and what is still open, each with whose it is. */
-export function choresIn(thread, directory, findNames, { since, now }) {
+/** One conversation for the chores page: what is still open and whose it is, or null. */
+export function choresIn(thread, directory, findNames, { now, refused }) {
   const messages = realMessages(thread, directory);
   const names = messages.map(findNames);
-  const replies = messages.flatMap((m, i) => {
-    const asked = messages[i - 1];
-    if (!m.sent || m.at < since || !asked || asked.sent) return [];
-    return [{
-      id: thread.id,
-      names: names[i].length ? names[i] : names[i - 1],
-      person: { ...asked.from, company: directory.companyOf(asked.from.email) },
-      subject: m.headers.subject || '(No subject)',
-      at: new Date(m.at).toISOString(),
-    }];
-  });
-  const open = missedIn(thread, directory, now, 0);
-  return { replies, open: open && { ...open, names: names.findLast((n) => n.length) ?? [] } };
+  const open = missedIn(thread, directory, now, { replyDueHours: 0, refused });
+  return open && { ...open, names: names.findLast((n) => n.length) ?? [] };
 }
 
 function friendly(err) {
   if (!(err instanceof GoogleError)) return err;
   // Not 401: that would sign the person out of this app.
-  if (err.status === 401 || err.code === 'invalid_grant') {
-    return conflict('Your Gmail connection has expired. Disconnect it and connect again.');
+  if (isSignInExpired(err)) {
+    return conflict('Your Gmail connection has expired. Sign in again under Connections.');
   }
   return new AppError(502, err.message);
 }
@@ -188,9 +192,10 @@ function runLater(run, ms) {
 }
 
 /** Finds missed replies and follow-ups in a person's own Gmail. Mail is kept in memory only and never changed. */
-export function createGmailService({ gmail, client, users, crmService, cipher, now = Date.now, later = runLater, log = console }) {
-  // user id -> { threads, total, more, limited, unread, unasked, scannedAt, running, cancel, wroteTo, lookedUp }
+export function createGmailService({ gmail, client, users, crmService, cipher, judgeRefusal = null, now = Date.now, later = runLater, log = console }) {
+  // user id -> { threads, total, more, limited, unread, unasked, scannedAt, running, cancel, wroteTo, lookedUp, refused, judging }
   // limited: Google's limit stopped the last scan; unread: conversations still to read; unasked: senders still to look up; cancel: stops the planned next scan
+  // refused: verdictKey -> whether the AI found a refusal in that mail
   const mailboxes = new Map();
 
   function forget(userId) {
@@ -253,6 +258,30 @@ export function createGmailService({ gmail, client, users, crmService, cipher, n
     mailbox.scannedAt = now();
   }
 
+  /** Lets the AI read open mail that the phrases say nothing about: the newest first, each mail once, in the background. */
+  async function judgeOpen(userId, mailbox, directory) {
+    if (!judgeRefusal || mailbox.judging) return;
+    mailbox.judging = true;
+    const { refused } = mailbox;
+    const waiting = [...mailbox.threads.values()].flatMap((thread) => {
+      const theirs = realMessages(thread, directory).findLast((m) => !m.sent);
+      const key = theirs && verdictKey(thread, theirs);
+      return theirs && !refused.has(key) && missedIn(thread, directory, now(), { replyDueHours: 0, refused }) ? [{ key, mail: theirs }] : [];
+    }).sort((a, b) => b.mail.at - a.mail.at);
+    let failures = 0;
+    for (const { key, mail } of waiting) {
+      if (mailboxes.get(userId) !== mailbox || failures === 2) break; // disconnected, or the AI is down: the next scan tries again
+      try {
+        refused.set(key, await judgeRefusal({ subject: mail.headers.subject ?? '', text: textOf(mail) ?? '' }));
+        failures = 0;
+      } catch (err) {
+        failures += 1;
+        log.error(`Looking for refusals with AI failed: ${err.message}`);
+      }
+    }
+    mailbox.judging = false;
+  }
+
   const isComplete = (mailbox) => !mailbox.limited && mailbox.unread === 0 && mailbox.unasked === 0;
 
   /** One scan. Google's limit rarely allows everything at once, so the rest follows by itself, a minute later. */
@@ -263,6 +292,7 @@ export function createGmailService({ gmail, client, users, crmService, cipher, n
       if (!isRateLimit(err)) throw err;
       Object.assign(mailbox, { limited: true, scannedAt: now() }); // keep what was read and go on in a minute
     }).then(() => {
+      judgeOpen(userId, mailbox, directory);
       if (isComplete(mailbox) || mailboxes.get(userId) !== mailbox) return; // done, or disconnected meanwhile
       mailbox.cancel = later(() => {
         if (mailbox.running) return;
@@ -289,12 +319,12 @@ export function createGmailService({ gmail, client, users, crmService, cipher, n
   async function open(userId, connection, fresh) {
     if (!connection) return { configured: client.isConfigured, connected: false };
     if (!mailboxes.has(userId)) mailboxes.set(userId, {
-      threads: new Map(), total: 0, unread: 0, unasked: 0, scannedAt: 0, wroteTo: new Set(), lookedUp: new Set(),
+      threads: new Map(), total: 0, unread: 0, unasked: 0, scannedAt: 0, wroteTo: new Set(), lookedUp: new Set(), refused: new Map(),
     });
     const mailbox = mailboxes.get(userId);
     const [people, crm] = await Promise.all([users.list({ activeOnly: false }), crmService.directory()]);
     const directory = createDirectory({
-      ours: [connection.email, ...people.map((p) => p.email), ...crm.team], contacts: crm.contacts, wroteTo: mailbox.wroteTo,
+      ours: [connection.email, ...people.map((p) => p.email).filter(Boolean), ...crm.team], contacts: crm.contacts, wroteTo: mailbox.wroteTo,
     });
     try {
       await scan(userId, mailbox, connection.refreshToken, directory, fresh);
@@ -314,22 +344,21 @@ export function createGmailService({ gmail, client, users, crmService, cipher, n
       more: mailbox.more,
       scanning: !isComplete(mailbox),
       directory,
+      refused: mailbox.refused,
       threads: [...mailbox.threads.values()],
     };
   }
 
   return {
-    authorizationUrl(state) {
-      if (!client.isConfigured) throw badRequest('Google is not set up on the server yet.');
-      return client.authorizationUrl(state);
-    },
+    scope: client.scope,
 
-    async connect(actor, code) {
-      const { refreshToken, scope, email } = await client.exchangeCode(code);
+    async connect(actor, { refreshToken, scope, email }) {
       if (!refreshToken || !scope.includes('gmail.readonly')) {
         throw badRequest('Google did not grant access to read Gmail. Try again and allow it.');
       }
-      forget(actor.id);
+      // The same mailbox again, after the sign-in expired: what was read is still right.
+      if ((await gmail.getConnection(actor.id))?.email !== email) forget(actor.id);
+      else if (mailboxes.has(actor.id)) mailboxes.get(actor.id).scannedAt = 0;
       await gmail.saveConnection({ userId: actor.id, email, refreshToken: cipher.encrypt(refreshToken) });
     },
 
@@ -338,31 +367,43 @@ export function createGmailService({ gmail, client, users, crmService, cipher, n
       forget(actor.id);
     },
 
+    /** teamMailbox: whether Chores shows mail from a mailbox somebody else connected. */
+    async status(actor) {
+      const [connection, shared] = await Promise.all([gmail.getConnection(actor.id), gmail.getSharedConnection()]);
+      return {
+        connected: Boolean(connection),
+        email: connection?.email,
+        connectedAt: connection?.connectedAt,
+        expired: Boolean(connection)
+          && await client.refreshAccessToken(cipher.decrypt(connection.refreshToken)).then(() => false, isSignInExpired),
+        teamMailbox: Boolean(shared) && shared.userId !== actor.id,
+      };
+    },
+
     async followups(actor, { fresh = false } = {}) {
-      const { threads, directory, ...state } = await open(actor.id, await gmail.getConnection(actor.id), fresh);
+      const { threads, directory, refused, ...state } = await open(actor.id, await gmail.getConnection(actor.id), fresh);
       return {
         ...state,
         ...(threads && {
-          items: threads.map((t) => missedIn(t, directory, now())).filter(Boolean)
+          items: threads.map((t) => missedIn(t, directory, now(), { refused })).filter(Boolean)
             .map((item) => ({ ...item, link: gmailLink(state.email, item.id) }))
             .sort((a, b) => b.days - a.days || a.at.localeCompare(b.at)),
         }),
       };
     },
 
-    /** Answered and open mail of the team's mailbox (an admin's own comes first), each with the keys of the people it belongs to. */
-    async chores(actor, people, since) {
+    /** Open mail of the team's mailbox (an admin's own comes first), each with the keys of the people it belongs to. */
+    async chores(actor, people) {
       const own = actor.role === 'admin' ? await gmail.getConnection(actor.id) : undefined;
       const connection = own ?? await gmail.getSharedConnection();
-      const { threads, directory, ...state } = await open(own ? actor.id : connection?.userId, connection, false);
-      if (!threads) return { ...state, replies: [], open: [] };
+      const { threads, directory, refused, ...state } = await open(own ? actor.id : connection?.userId, connection, false);
+      if (!threads) return { ...state, open: [] };
       const findNames = createNameFinder(people, state.email.toLowerCase());
-      const found = threads.map((t) => choresIn(t, directory, findNames, { since, now: now() }));
+      const found = threads.map((t) => choresIn(t, directory, findNames, { now: now(), refused }));
       const linked = (item) => ({ ...item, link: gmailLink(state.email, item.id) });
       return {
         ...state,
-        replies: found.flatMap((f) => f.replies).map(linked).sort((a, b) => b.at.localeCompare(a.at)),
-        open: found.map((f) => f.open).filter(Boolean).map(linked).sort((a, b) => b.at.localeCompare(a.at)),
+        open: found.filter(Boolean).map(linked).sort((a, b) => b.at.localeCompare(a.at)),
       };
     },
   };

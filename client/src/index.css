@@ -35,6 +35,18 @@
   body:has(dialog[open]) { overflow: hidden; }
 }
 
+/* While the AI writes: light runs through the placeholder lines. Then the text flows in. */
+@utility ai-line {
+  background: linear-gradient(90deg, var(--color-tint) 0 25%, light-dark(#a9c8ff, #2f5fae) 42%,
+    light-dark(#d9c2ff, #6a4bb0) 56%, var(--color-tint) 75% 100%) 0 0 / 300% 100%;
+  transform-origin: left;
+  animation: ai-grow 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both, ai-shine 2.2s linear infinite;
+}
+@utility ai-flow { animation: ai-appear 0.5s ease-out both; }
+@keyframes ai-grow { from { transform: scaleX(0); opacity: 0; } }
+@keyframes ai-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes ai-appear { from { opacity: 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

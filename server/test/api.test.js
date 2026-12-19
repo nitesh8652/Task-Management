@@ -1,7 +1,7 @@
 // Needs an empty MySQL database: set TEST_DB_HOST/PORT/USER/PASSWORD/NAME.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { choresIn, createDirectory, createGmailService, createNameFinder } from '../src/business/gmailService.js';
+import { choresIn, createDirectory, createGmailService, createNameFinder, missedIn } from '../src/business/gmailService.js';
 import { GoogleError } from '../src/data/googleAuthClient.js';
 import { createGmailClient } from '../src/data/gmailClient.js';
 import { createApp } from '../src/app.js';
@@ -18,15 +18,16 @@ const eventsOf = (email) => {
 };
 const googleCalls = [];
 const down = new Set(); // accounts whose calendar is failing
+const expired = new Set(); // accounts whose sign-in Google no longer accepts
 async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
   const { hostname, pathname, searchParams } = new URL(url);
   const reply = (status, json) => new Response(json ? JSON.stringify(json) : null, { status });
   if (hostname === 'crm.test') return fakeCrm(JSON.parse(body));
-  if (hostname === 'whatsapp.test') return fakeWhatsapp(JSON.parse(body));
   if (hostname === 'ollama.test') return fakeLocalAi(JSON.parse(body), reply);
   if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply);
   if (hostname === 'oauth2.googleapis.com') {
     const email = body.get('code') ?? body.get('refresh_token').slice(3);
+    if (expired.has(email)) return reply(400, { error: 'invalid_grant' });
     return reply(200, {
       access_token: `at:${email}`, refresh_token: `rt:${email}`, expires_in: 3600,
       scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.readonly',
@@ -81,25 +82,17 @@ const crmProposal = (id, daysLate, more) => ({
   id, company: 'Alpha Finance', lender: 'Big Bank', owner: 'Diya Shah', status: 'Work in Progress',
   pendingWith: 'Lender', comment: 'shared', due: '2026-12-01', daysLate: String(daysLate), updatedOn: '2026-11-28', ...more,
 });
-async function fakeWhatsapp({ params: { name } }) {
-  const stamp = new Date(Date.now() - 3_600_000 + 5.5 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ');
-  const text = name === 'list_chats' ? `Client  |  direct  |  last: ${stamp}  |  id: 1@lid`
-    : `Chat: Client (direct), 1 messages\n[${stamp}] 1: Hello Ben, any update?`;
-  return new Response(JSON.stringify({ result: { content: [{ type: 'text', text }] } }));
-}
 let crmDown = false;
+let crmReads = 0;
 async function fakeCrm({ method, params }) {
   if (crmDown) return new Response('', { status: 502 });
   assert.equal(method, 'tools/call');
+  crmReads += 1;
   const { sql } = params.arguments;
   assert.match(sql.trim(), /^SELECT/);
   const after = Number(/(?:St_id|id) > (\d+)/.exec(sql)?.[1] ?? 0);
   let rows = [];
-  if (sql.includes('updatedTime')) {
-    const updatedOn = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    if (sql.includes('FROM status_updates')) rows = [{ id: 1, company: 'Alpha Finance', owner: 'Diya Shah', updatedOn, updatedTime: '10:00' }];
-    if (sql.includes('FROM discussions')) rows = [{ id: 1, company: 'Alpha Finance', owner: 'Diya Shah', updatedOn, updatedTime: '11:00' }];
-  } else if (sql.includes('FROM status_updates')) {
+  if (sql.includes('FROM status_updates')) {
     // 501 rows, so there is a second page
     rows = [crmProposal(1, 5), ...Array.from({ length: 500 }, (_, i) => crmProposal(i + 2, -3, { status: 'On Hold' }))]
       .filter((r) => r.id > after).slice(0, 500);
@@ -139,10 +132,16 @@ const mail = {
   onlyCopied: [message(60, 'cfo@alpha.in', 'someone@else.in', { Cc: ME })],
   mailingList: [message(60, 'cfo@alpha.in', ME, { 'List-Id': '<news.alpha.in>' })],
 };
+const says = (text, mailed) => ({ ...mailed, snippet: text });
+mail.refused = [says('We are not interested.', message(60, 'cfo@alpha.in', ME))];
+mail.refusedAndThanked = [says('We will pass on this opportunity.', message(200, 'cfo@alpha.in', ME)), message(100, ME, 'cfo@alpha.in', sent)];
 const mailReads = [];
 const aiRequests = [];
 const localRequests = [];
 function fakeLocalAi(body, reply) {
+  if (JSON.parse(body.messages[1].content).email) { // the search for refusals, in the background
+    return reply(200, { choices: [{ finish_reason: 'stop', message: { content: '{"verdict":"open","quote":""}' } }] });
+  }
   localRequests.push(body);
   const { ref } = JSON.parse(body.messages[1].content).activeProposals.nearest[0];
   const content = JSON.stringify({ headline: 'Local answer.', insights: [], actions: [{ ref, reason: 'Late', nextStep: 'Call' }] });
@@ -152,9 +151,9 @@ function fakeAi(body, headers, reply) {
   assert.equal(headers.Authorization, 'Bearer ai-key');
   aiRequests.push(body);
   const input = JSON.parse(body.input);
-  if (input.people) {
-    const people = [...input.people.map(({ ref, name }) => ({ ref, pending: `${name} open`, done: 'd', next: 'n' })), { ref: 'P99' }];
-    const content = [{ type: 'output_text', text: JSON.stringify({ headline: 'Table.', people }) }];
+  if (input.person) {
+    const emails = [...input.emails.map(({ ref, subject }) => ({ ref, wants: `About ${subject}`, reply: 'Call' })), { ref: 'E99', wants: 'x', reply: 'x' }];
+    const content = [{ type: 'output_text', text: JSON.stringify({ headline: 'Summary.', pending: `${input.person} open`, next: 'n', emails }) }];
     return reply(200, { status: 'completed', output: [{ content }] });
   }
   const { ref } = input.activeProposals.nearest[0];
@@ -175,7 +174,6 @@ before(async () => {
     },
     google: { clientId: 'id', clientSecret: 'secret', redirectUri: 'http://api.test/cb' },
     crm: { url: 'http://crm.test/key' },
-    whatsapp: { url: 'http://whatsapp.test/key' },
     ai: { key: 'ai-key', model: 'test-model', local: { url: 'http://ollama.test/v1', key: 'ollama', model: 'x/qwen:1', contextTokens: 4096 } },
   }, { fetch: fakeGoogle });
   for (const t of ['tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
@@ -237,11 +235,11 @@ test('only admins add people, and login is required', async () => {
     ids[key] = res.body.id;
   }
   assert.equal((await admin('POST', '/users', { name: 'Dup', email: 'asha@gmail.com', password })).status, 409);
-  assert.equal((await anon('POST', '/auth/login', { email: 'asha@gmail.com', password: 'wrong' })).status, 401);
-  assert.equal((await asha('POST', '/auth/login', { email: 'asha@gmail.com', password })).status, 200);
-  assert.equal((await ben('POST', '/auth/login', { email: 'ben@gmail.com', password })).status, 200);
+  assert.equal((await anon('POST', '/auth/login', { login: 'asha@gmail.com', password: 'wrong' })).status, 401);
+  assert.equal((await asha('POST', '/auth/login', { login: 'asha@gmail.com', password })).status, 200);
+  assert.equal((await ben('POST', '/auth/login', { login: 'ben@gmail.com', password })).status, 200);
   assert.equal((await asha('POST', '/users', { name: 'N', email: 'n@n.com', password })).status, 403);
-  assert.equal((await asha('GET', '/google/status')).body.connected, false);
+  assert.equal((await asha('GET', '/google/connections')).body.calendar.connected, false);
 });
 
 test('any employee gives a task; it shows who gave it and when', async () => {
@@ -320,10 +318,10 @@ test('personal notes are private', async () => {
 });
 
 async function connectGoogle(person, email) {
-  const { location } = await person('GET', '/google/connect');
+  const { location } = await person('GET', '/google/connect/calendar');
   const state = new URL(location).searchParams.get('state');
   const res = await person('GET', `/google/callback?state=${state}&code=${email}`);
-  assert.equal(res.location, 'http://app.test/calendar?connected=1');
+  assert.equal(res.location, 'http://app.test/connections?connected=1');
   await ctx.calendarService.sync();
 }
 const summaries = (email) => [...eventsOf(email).values()].map((e) => e.summary);
@@ -333,7 +331,7 @@ const only = (email) => {
 };
 
 test('each person connects their own Google account', async () => {
-  assert.equal((await anon('GET', '/google/status')).status, 401);
+  assert.equal((await anon('GET', '/google/connections')).status, 401);
   assert.match((await ben('GET', '/google/callback?state=forged&code=c')).location, /error=/);
 
   // Asha gave the task but has not connected: it goes to Ben's own calendar.
@@ -341,8 +339,8 @@ test('each person connects their own Google account', async () => {
   assert.equal(only('ben.cal@gmail.com').summary, '[On progress] Write 100% report');
   assert.equal(only('ben.cal@gmail.com').end.dateTime, due);
   assert.deepEqual(only('ben.cal@gmail.com').attendees, []);
-  assert.equal((await ben('GET', '/google/status')).body.email, 'ben.cal@gmail.com');
-  assert.equal((await asha('GET', '/google/status')).body.connected, false, 'connections are private');
+  assert.equal((await ben('GET', '/google/connections')).body.calendar.email, 'ben.cal@gmail.com');
+  assert.equal((await asha('GET', '/google/connections')).body.calendar.connected, false, 'connections are private');
   const [row] = await ctx.db.query('SELECT refresh_token AS token FROM tm_google_connections');
   assert.ok(!row.token.includes('rt:'), 'token is encrypted');
 
@@ -354,11 +352,11 @@ test('each person connects their own Google account', async () => {
 
 test('a sign-in started by one person cannot finish for another', async () => {
   const shared = client();
-  await shared('POST', '/auth/login', { email: 'asha@gmail.com', password });
-  const state = new URL((await shared('GET', '/google/connect')).location).searchParams.get('state');
-  await shared('POST', '/auth/login', { email: 'ben@gmail.com', password });
+  await shared('POST', '/auth/login', { login: 'asha@gmail.com', password });
+  const state = new URL((await shared('GET', '/google/connect/calendar')).location).searchParams.get('state');
+  await shared('POST', '/auth/login', { login: 'ben@gmail.com', password });
   assert.match((await shared('GET', `/google/callback?state=${state}&code=asha.cal@gmail.com`)).location, /error=/);
-  assert.equal((await ben('GET', '/google/status')).body.email, 'ben.cal@gmail.com');
+  assert.equal((await ben('GET', '/google/connections')).body.calendar.email, 'ben.cal@gmail.com');
 });
 
 test('calendar events follow edits, hand-overs, outages and deletes', async () => {
@@ -376,10 +374,10 @@ test('calendar events follow edits, hand-overs, outages and deletes', async () =
   const own = await ben('POST', '/tasks', { title: 'Own task', description: '', dueAt: due, assignedTo: ids.ben });
   await ctx.calendarService.sync();
   assert.deepEqual(summaries('ben.cal@gmail.com'), ['Own task']);
-  const waiting = (await asha('GET', '/google/status')).body;
+  const waiting = (await asha('GET', '/google/connections')).body.calendar;
   assert.equal(waiting.pending, 1);
   assert.match(waiting.lastError, /down/);
-  const bens = (await ben('GET', '/google/status')).body;
+  const bens = (await ben('GET', '/google/connections')).body.calendar;
   assert.equal(bens.pending, 0);
   assert.equal(bens.lastError, null);
   down.clear();
@@ -392,12 +390,12 @@ test('calendar events follow edits, hand-overs, outages and deletes', async () =
   assert.equal((await asha('DELETE', `/tasks/${ids.task}`)).status, 204);
   await ctx.calendarService.sync();
   assert.equal(eventsOf('asha.cal@gmail.com').size, 0);
-  assert.equal((await asha('GET', '/google/status')).body.pending, 0);
+  assert.equal((await asha('GET', '/google/connections')).body.calendar.pending, 0);
 
   // Disconnecting affects only Ben. Reconnecting finds the same event again.
-  assert.equal((await ben('POST', '/google/disconnect')).status, 204);
-  assert.equal((await ben('GET', '/google/status')).body.connected, false);
-  assert.equal((await asha('GET', '/google/status')).body.connected, true);
+  assert.equal((await ben('POST', '/google/disconnect/calendar')).status, 204);
+  assert.equal((await ben('GET', '/google/connections')).body.calendar.connected, false);
+  assert.equal((await asha('GET', '/google/connections')).body.calendar.connected, true);
   await connectGoogle(ben, 'ben.cal@gmail.com');
   assert.deepEqual(summaries('ben.cal@gmail.com'), ['Own task']);
   await ben('DELETE', `/tasks/${own.body.id}`);
@@ -568,11 +566,11 @@ test('only admins see the CRM follow-ups, with every page and one name per perso
 
 test('Gmail shows missed replies and follow-ups to its owner only', async () => {
   assert.deepEqual((await ben('GET', '/followups/gmail')).body, { configured: true, connected: false });
-  const { location } = await ben('GET', '/google/gmail/connect');
+  const { location } = await ben('GET', '/google/connect/gmail');
   const url = new URL(location);
   assert.match(url.searchParams.get('scope'), /gmail\.readonly$/);
   const done = await ben('GET', `/google/callback?state=${url.searchParams.get('state')}&code=${ME}`);
-  assert.equal(done.location, 'http://app.test/followups?connected=1');
+  assert.equal(done.location, 'http://app.test/connections?connected=1');
 
   const { body } = await ben('GET', '/followups/gmail');
   assert.equal(body.email, ME);
@@ -591,30 +589,32 @@ test('Gmail shows missed replies and follow-ups to its owner only', async () => 
   await ben('GET', '/followups/gmail?fresh=1');
   assert.equal(mailReads.length, reads, 'no second scan within a minute');
   assert.equal((await asha('GET', '/followups/gmail')).body.connected, false);
-  assert.equal((await ben('GET', '/google/status')).body.email !== ME, true, 'the calendar account stays as it was');
+  assert.equal((await ben('GET', '/google/connections')).body.calendar.email !== ME, true, 'the calendar account stays as it was');
   const [row] = await ctx.db.query('SELECT refresh_token AS token FROM tm_gmail_connections');
   assert.ok(!row.token.includes('rt:'), 'token is encrypted');
-  assert.equal((await ben('POST', '/google/gmail/disconnect')).status, 204);
+  assert.equal((await ben('POST', '/google/disconnect/gmail')).status, 204);
   assert.equal((await ben('GET', '/followups/gmail')).body.connected, false);
 });
 
 test('chores join tasks, CRM and mail; only admins see other people', async () => {
   assert.equal((await anon('GET', '/chores')).status, 401);
-  const own = (await ben('GET', '/chores?days=7')).body;
+  const own = (await ben('GET', '/chores')).body;
   assert.deepEqual(own.people.map((p) => p.user?.name), ['Ben']);
-  assert.deepEqual(own.people[0].chats.missed.map((c) => c.title), ['Client'], 'the person named in a chat sees it');
-  assert.equal((await asha('GET', '/chores')).body.people[0].chats.missed.length, 0, 'others do not');
   assert.equal(own.gmail.connected, false);
-  assert.equal((await admin('GET', '/chores?days=3')).status, 400);
-  const { body } = await admin('GET', '/chores?days=7');
+  const { body } = await admin('GET', '/chores');
   assert.equal(body.gmail.connected, false);
   assert.ok(body.people.every((p) => p.name === 'Diya Shah' || p.key === 'none'), 'only the team in the CRM');
   const diya = body.people.find((p) => p.name === 'Diya Shah');
-  assert.deepEqual(diya.crm.updated.map((i) => i.kind), ['discussion', 'deal']);
   assert.deepEqual(diya.crm.late.map((i) => i.daysLate), [5, 9, 14], 'more than 2 weeks late is left out');
 
+  assert.ok(body.crm.loadedAt);
+  const reads = crmReads;
+  await admin('GET', '/chores');
+  assert.equal(crmReads, reads, 'a recent copy is used');
+  assert.equal((await admin('GET', '/chores?fresh=1')).status, 200);
+
   // The mailbox an admin connects also serves the others, but only with their own mail.
-  const url = new URL((await admin('GET', '/google/gmail/connect')).location);
+  const url = new URL((await admin('GET', '/google/connect/gmail')).location);
   await admin('GET', `/google/callback?state=${url.searchParams.get('state')}&code=${ME}`);
   mail.forBen = [message(5, 'a@b.in', ME, { Subject: 'For Ben' })];
   mail.forBen[0].snippet = 'Dear Ben, please call';
@@ -624,19 +624,29 @@ test('chores join tasks, CRM and mail; only admins see other people', async () =
   const everyone = (await admin('GET', '/chores')).body.people;
   assert.ok(everyone.find((p) => p.key === 'none').emails.missed.length >= 1);
   delete mail.forBen;
-  await admin('POST', '/google/gmail/disconnect');
+  await admin('POST', '/google/disconnect/gmail');
 });
 
-test('the chores summary covers only people the reader may see', async () => {
-  assert.equal((await ben('GET', '/chores/summary')).body.summary, null);
-  const { body } = await ben('POST', '/chores/summary?person=user-1');
-  assert.deepEqual(body.people.map((p) => [p.name, p.pending]), [['Ben', 'Ben open']]);
-  assert.equal((await ben('GET', '/chores/summary')).body.summary.headline, 'Table.');
-  assert.equal((await ben('GET', '/chores/summary')).body.models.length, 1);
-  assert.equal((await ben('POST', '/chores/summary', { model: 'local' })).status, 400, 'only admins choose a model');
-  const all = (await admin('POST', '/chores/summary?days=7')).body;
-  assert.ok(all.people.some((p) => p.name === 'Diya Shah' && p.isOpen));
-  assert.ok(all.people.every((p) => p.name), 'made up people are dropped');
+test('the chores summary covers only people the reader may see, and lists each unanswered mail', async () => {
+  const path = '/chores/summary';
+  assert.equal((await ben('GET', path)).body.summary, null);
+  assert.equal((await ben('POST', `${path}?person=user-1`)).body.pending, 'Ben open', 'always their own');
+  assert.equal((await ben('GET', path)).body.summary.headline, 'Summary.');
+  assert.equal((await ben('GET', path)).body.models.length, 2);
+  assert.equal((await ben('POST', path, { model: 'nope' })).status, 400);
+  assert.equal((await ben('POST', path, { model: 'openai' })).body.model.id, 'openai', 'everyone may choose');
+  assert.equal((await admin('POST', path)).status, 400, 'an admin chooses a person');
+
+  const state = new URL((await admin('GET', '/google/connect/gmail')).location).searchParams.get('state');
+  await admin('GET', `/google/callback?state=${state}&code=${ME}`);
+  const { people } = (await admin('GET', '/chores')).body;
+  const nobody = people.find((p) => p.key === 'none');
+  const { body } = await admin('POST', `${path}?person=none`);
+  assert.ok(body.emails.length >= 2);
+  assert.deepEqual(body.emails.map((m) => m.id), nobody.emails.missed.map((m) => m.id), 'none is missing or made up');
+  assert.ok(body.emails.every((m) => m.link.startsWith('https://mail.google.com/') && m.wants === `About ${m.subject}`));
+  assert.equal((await ben('GET', path)).body.summary.pending, 'Ben open', 'summaries are not shared');
+  await admin('POST', '/google/disconnect/gmail');
   aiRequests.length = 0;
 });
 
@@ -680,6 +690,54 @@ test('a long mailbox is read to the end in the background, until it is disconnec
   assert.equal(cancelled, before + 1, 'disconnecting stops the next scan');
 });
 
+test('refused deals are not waited for, whether phrases or the AI find them', async () => {
+  const directory = createDirectory({ ours: [ME], contacts: [{ emails: 'a@b.in', company: 'B' }] });
+  const now = Date.now();
+  const at = (hours, isOurs, text) => ({
+    labels: [], at: now - hours * 3_600_000, text, snippet: '', headers: { from: isOurs ? ME : 'a@b.in', to: isOurs ? 'a@b.in' : ME, subject: 'Loan' },
+  });
+  const open = (...messages) => missedIn({ id: 'x', messages }, directory, now)?.type ?? null;
+  assert.equal(open(at(200, false, 'Not interested.'), at(100, true, 'Thank you')), null);
+  assert.equal(open(at(200, false, 'Not interested.'), at(100, true, 'Thanks'), at(50, false, 'Please send the new proposal')), 'reply');
+  assert.equal(open(at(200, false, 'Any news?'), at(100, true, 'The lender has declined the proposal.')), null);
+  assert.equal(open(at(200, true, 'Attached.')), 'follow_up');
+
+  const threads = {
+    no: [at(90, false, 'Let us close this here')], yes: [at(80, false, 'Please call')], broken: [at(70, false, 'Hello there')],
+    phrase: [at(60, false, 'Not interested.')], waiting: [at(100, true, 'Any update?')],
+  };
+  const asked = [];
+  let down = true;
+  let time = now;
+  const service = createGmailService({
+    now: () => time,
+    log: { error() {} },
+    gmail: { getConnection: async () => ({ email: ME, refreshToken: 'x' }) },
+    client: {
+      isConfigured: true, refreshAccessToken: async () => ({ accessToken: 'a' }), hasWrittenTo: async () => true,
+      listThreads: async () => ({ threads: Object.keys(threads).map((id) => ({ id, historyId: '1' })), more: false }),
+      getThread: async (token, id) => threads[id],
+    },
+    users: { list: async () => [] }, cipher: { decrypt: (x) => x },
+    crmService: { directory: async () => ({ contacts: [{ emails: 'a@b.in', company: 'B' }], team: [] }) },
+    judgeRefusal: async ({ text }) => {
+      asked.push(text);
+      if (down && text.startsWith('Hello')) throw new Error('down');
+      return text.startsWith('Let us');
+    },
+  });
+  const ids = async () => (await service.followups({ id: 1 }, { fresh: true })).items.map((i) => i.id).sort();
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+  await ids();
+  await settle();
+  assert.deepEqual(asked, ['Hello there', 'Please call', 'Let us close this here'], 'only open mail from them, the newest first');
+  assert.deepEqual(await ids(), ['broken', 'waiting', 'yes'], 'a failure hides nothing');
+  asked.length = 0; down = false; time += 120_000;
+  await ids();
+  await settle();
+  assert.deepEqual(asked, ['Hello there'], 'each mail is judged once');
+});
+
 test('all pages of the conversation list are joined', async () => {
   const pages = { first: { threads: [{ id: 'a' }, { id: 'b' }], nextPageToken: 'two' }, two: { threads: [{ id: 'b' }, { id: 'c' }] } };
   const gmail = createGmailClient({ request: async (url) => pages[new URL(url).searchParams.get('pageToken') ?? 'first'] });
@@ -691,13 +749,12 @@ test('mail belongs to whoever signed it or is greeted', () => {
   const directory = createDirectory({ ours: ['shared@ours.com'], contacts: [{ emails: 'a@b.in', company: 'B' }] });
   const now = Date.now();
   const mailOf = (hours, from, to, text) => ({ labels: [], at: now - hours * 3_600_000, text, snippet: '', headers: { from, to, subject: 'Loan' } });
-  const of = (...messages) => choresIn({ id: 'x', messages }, directory, createNameFinder(people, 'shared@ours.com'), { since: now - 86_400_000, now });
+  const of = (...messages) => choresIn({ id: 'x', messages }, directory, createNameFinder(people, 'shared@ours.com'), { now });
   const ask = mailOf(5, 'a@b.in', 'shared@ours.com', 'Dear Diya,\nPlease send the sheet.\nRegards, Tanu');
-  assert.deepEqual([of(ask).open.type, of(ask).open.names], ['reply', ['d']]);
+  assert.deepEqual([of(ask).type, of(ask).names], ['reply', ['d']]);
   const answered = of(ask, mailOf(2, 'shared@ours.com', 'a@b.in', 'Attached.\n\nThanks & Regards,\nDiya Shah'));
-  assert.equal(answered.open, null);
-  assert.deepEqual(answered.replies.map((r) => r.names), [['d']]);
-  assert.deepEqual(of(mailOf(5, 'a@b.in', 'shared@ours.com', 'Dear Sir')).open.names, [], 'the shared address names nobody');
+  assert.equal(answered, null);
+  assert.deepEqual(of(mailOf(5, 'a@b.in', 'shared@ours.com', 'Dear Sir')).names, [], 'the shared address names nobody');
 });
 
 test('the AI analysis is for admins and only names things from our data', async () => {
@@ -722,7 +779,7 @@ test('the AI analysis is for admins and only names things from our data', async 
 
 test('password changes and deactivation end sessions; admins keep access', async () => {
   const other = client();
-  await other('POST', '/auth/login', { email: 'ben@gmail.com', password });
+  await other('POST', '/auth/login', { login: 'ben@gmail.com', password });
   assert.equal((await ben('POST', '/auth/password', { currentPassword: 'nope', newPassword: 'password-2' })).status, 400);
   assert.equal((await ben('POST', '/auth/password', { currentPassword: password, newPassword: 'password-2' })).status, 200);
   assert.equal((await ben('GET', '/auth/me')).status, 200);
@@ -732,4 +789,104 @@ test('password changes and deactivation end sessions; admins keep access', async
   assert.equal((await asha('GET', '/users')).body.some((u) => u.id === ids.ben), false);
   const boss = (await admin('GET', '/auth/me')).body.user.id;
   assert.equal((await admin('PATCH', `/users/${boss}`, { role: 'employee' })).status, 400);
+});
+
+test('an admin deletes a person; their tasks stay', async () => {
+  const leaver = { name: 'Leaver', email: 'leaver@gmail.com', password };
+  const { id } = (await admin('POST', '/users', leaver)).body;
+  const them = client();
+  await them('POST', '/auth/login', { login: leaver.email, password });
+  const task = (await admin('POST', '/tasks', { title: 'Left behind', dueAt: due, assignedTo: id })).body;
+  await ctx.db.query("INSERT INTO tm_gmail_connections (user_id, email, refresh_token) VALUES (?, 'x@y.in', 'x')", [id]);
+
+  assert.equal((await asha('DELETE', `/users/${id}`)).status, 403);
+  const boss = (await admin('GET', '/auth/me')).body.user.id;
+  assert.equal((await admin('DELETE', `/users/${boss}`)).status, 400);
+  assert.equal((await admin('DELETE', `/users/${id}`)).status, 204);
+  assert.equal((await admin('DELETE', `/users/${id}`)).status, 404);
+  assert.equal((await admin('PATCH', `/users/${id}`, { active: true })).status, 404);
+
+  assert.equal((await them('GET', '/auth/me')).status, 401);
+  assert.equal((await them('POST', '/auth/login', { login: leaver.email, password })).status, 401);
+  assert.ok(!(await admin('GET', '/users')).body.some((u) => u.id === id));
+  assert.ok((await admin('GET', '/users')).body.some((u) => u.id === ids.ben), 'deactivated people stay in the list');
+  assert.equal((await ctx.db.query('SELECT * FROM tm_gmail_connections WHERE user_id = ?', [id])).length, 0);
+  const kept = (await admin('GET', '/tasks?search=behind')).body.items;
+  assert.deepEqual(kept.map((t) => [t.id, t.assignee.name]), [[task.id, 'Leaver']]);
+  assert.equal((await admin('POST', '/users', leaver)).status, 201, 'the email can be used again');
+});
+
+test('a person without an email logs in with their name', async () => {
+  const add = (body) => admin('POST', '/users', { password, ...body });
+  const { status, body: meera } = await add({ name: 'Meera  Iyer', email: '' });
+  assert.deepEqual([status, meera.email], [201, null]);
+  assert.equal((await add({ name: 'meera iyer' })).status, 409, 'the name must be free');
+  assert.equal((await add({ name: 'asha@gmail.com' })).status, 400, 'a name cannot pass for an email');
+  assert.equal((await add({ name: 'Bad', email: 'bad' })).status, 400);
+
+  const them = client();
+  assert.equal((await them('POST', '/auth/login', { login: ' MEERA iyer', password })).body.user.email, null);
+  const task = (await admin('POST', '/tasks', { title: 'No mail', dueAt: due, assignedTo: meera.id })).body;
+  assert.equal(task.assignee.email, null, 'nobody is invited');
+  assert.equal((await them('GET', '/chores')).status, 200);
+  assert.equal((await admin('GET', '/followups/gmail')).status, 200);
+
+  assert.equal((await admin('PATCH', `/users/${meera.id}`, { email: 'meera@gmail.com' })).body.email, 'meera@gmail.com');
+  assert.equal((await them('POST', '/auth/login', { login: 'meera iyer', password })).status, 401);
+  assert.equal((await them('POST', '/auth/login', { login: 'Meera@gmail.com', password })).status, 200);
+  assert.equal((await admin('PATCH', `/users/${meera.id}`, { role: 'employee' })).body.email, 'meera@gmail.com', 'other edits keep it');
+});
+
+test('one sign-in connects calendar and mail, and an expired one is shown', async () => {
+  const { id } = (await admin('POST', '/users', { name: 'Both', password })).body;
+  const them = client();
+  await them('POST', '/auth/login', { login: 'both', password });
+  const url = new URL((await them('GET', '/google/connect/both')).location);
+  assert.match(url.searchParams.get('scope'), /calendar\.events .*gmail\.readonly/);
+  const back = await them('GET', `/google/callback?state=${url.searchParams.get('state')}&code=both@gmail.com`);
+  assert.equal(back.location, 'http://app.test/connections?connected=1');
+  const { calendar, gmail } = (await them('GET', '/google/connections')).body;
+  assert.deepEqual([calendar.email, calendar.expired, gmail.email, gmail.expired], ['both@gmail.com', false, 'both@gmail.com', false]);
+  assert.equal((await them('GET', '/google/connect/nope')).status, 400);
+
+  expired.add('both@gmail.com');
+  assert.equal((await them('GET', '/google/connections')).body.gmail.expired, true);
+  expired.clear();
+  assert.equal((await them('POST', '/google/disconnect/gmail')).status, 204);
+  const after = (await them('GET', '/google/connections')).body;
+  assert.deepEqual([after.calendar.connected, after.gmail.connected], [true, false], 'each can be disconnected alone');
+  await admin('DELETE', `/users/${id}`);
+});
+
+test('the summary names the coming meetings from the calendar of whoever asks', async () => {
+  const person = async (name, account) => {
+    const { id } = (await admin('POST', '/users', { name, password })).body;
+    const call = client();
+    await call('POST', '/auth/login', { login: name, password });
+    if (account) {
+      const state = new URL((await call('GET', '/google/connect/calendar')).location).searchParams.get('state');
+      await call('GET', `/google/callback?state=${state}&code=${account}`);
+    }
+    return { id, call, titles: async () => (await call('POST', '/chores/summary')).body.meetings };
+  };
+  const day = 86_400_000;
+  const one = await person('Meeta', 'team.cal@gmail.com');
+  const two = await person('Nikhil', 'team.cal@gmail.com');
+  const none = await person('Omkar');
+  const at = (ms) => new Date(Date.now() + ms).toISOString();
+  const book = (title, ms) => one.call('POST', '/google/events', {
+    title, time: { allDay: false, start: at(ms), end: at(ms + 1_800_000), timeZone: 'Asia/Kolkata' },
+  });
+  assert.equal((await book('Call with Big Bank', day)).status, 201);
+  await book('Next month', 30 * day);
+  const focus = [...eventsOf('team.cal@gmail.com').values()][0];
+  eventsOf('team.cal@gmail.com').set('focus', { ...focus, id: 'focus', summary: 'Focus', eventType: 'focusTime' });
+
+  aiRequests.length = 0;
+  const found = await one.titles();
+  assert.deepEqual([found.state, found.items.map((m) => m.title)], ['ok', ['Call with Big Bank']]);
+  assert.ok(!JSON.stringify(aiRequests).includes('Big Bank'), 'titles do not go to the AI');
+  assert.deepEqual((await two.titles()).items.map((m) => m.title), ['Call with Big Bank'], 'a shared account shows them too');
+  assert.equal((await none.titles()).state, 'not_connected');
+  for (const { id } of [one, two, none]) await admin('DELETE', `/users/${id}`);
 });

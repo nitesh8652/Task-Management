@@ -30,47 +30,39 @@ export function mergePeople(members, users) {
     const same = fromCrm.find((p) => p.emails.includes(email)) ?? matchName(fromCrm, user.name);
     const { id, name, avatarSeed, colorIndex } = user;
     const account = { id, name, avatarSeed, colorIndex };
-    if (same && !same.user) Object.assign(same, { key: `user-${id}`, user: account, aliases: [clean(name)], emails: [...new Set([...same.emails, email])] });
-    else people.push({ key: `user-${id}`, name, aliases: [], emails: [email], user: account });
+    if (same && !same.user) Object.assign(same, { key: `user-${id}`, user: account, aliases: [clean(name)], emails: [...new Set([...same.emails, email])].filter(Boolean) });
+    else people.push({ key: `user-${id}`, name, aliases: [], emails: [email].filter(Boolean), user: account });
   }
   return people;
 }
 
-/** Each person's day, from this app's tasks, the CRM, the Gmail an admin connected and the team's WhatsApp. */
-export function createChoresService({ tasks, users, crmService, gmailService, whatsappService, now = Date.now }) {
+/** Each person's open work, from this app's tasks, the CRM and the Gmail an admin connected. */
+export function createChoresService({ tasks, users, crmService, gmailService, now = Date.now }) {
   return {
-    /** Admins get the CRM's team, others only themselves. days: 1 for today, 7 for the last 7 days. What is open does not depend on it. */
-    async overview(actor, { days }) {
+    /** Admins get the CRM's team, others only themselves. fresh: read the CRM again now. */
+    async overview(actor, { fresh = false } = {}) {
       const today = indiaDay.format(now());
       const startOfToday = Date.parse(`${today}T00:00:00+05:30`);
-      const since = startOfToday - (days - 1) * DAY_MS;
-      const sinceDay = indiaDay.format(since);
 
       let crmError = null;
-      const readCrm = (promise, empty) => promise.catch((err) => {
-        if (!(err instanceof AppError)) throw err;
-        crmError = err.message;
-        return empty;
-      });
-      const [accounts, { members, companies, phones }, crm, updates, work] = await Promise.all([
-        users.list({ activeOnly: true }), crmService.directory(),
-        readCrm(crmService.followups(), { configured: true, items: [] }),
-        readCrm(crmService.recentUpdates(), []),
-        tasks.listActivity(new Date(since)),
+      const [accounts, { members }, crm, work] = await Promise.all([
+        users.list({ activeOnly: true }), crmService.directory({ fresh }),
+        crmService.followups({ fresh }).catch((err) => {
+          if (!(err instanceof AppError)) throw err;
+          crmError = err.message;
+          return { configured: true, items: [] };
+        }),
+        tasks.listOpen(),
       ]);
       const people = mergePeople(members, accounts);
       const keyOf = (owner) => matchName(people, owner)?.key;
-      const [mail, chat] = await Promise.all([
-        gmailService.chores(actor, people, since),
-        whatsappService.chores({ people, companies, phones, keyOf }, since),
-      ]);
+      const mail = await gmailService.chores(actor, people);
 
       const entry = ({ key, name, user }) => ({
         key, name, user,
-        tasks: { added: [], completed: [], today: [], late: [] },
-        crm: { updated: [], today: [], late: [], mandates: [] },
-        emails: { replied: [], missed: [], followUp: [] },
-        chats: { replied: [], missed: [], followUp: [] },
+        tasks: { today: [], late: [] },
+        crm: { today: [], late: [], mandates: [] },
+        emails: { missed: [] },
       });
       const entries = new Map([...people, { key: NOBODY, name: 'No one named', user: null }].map((p) => [p.key, entry(p)]));
       const ofUser = new Map(people.filter((p) => p.user).map((p) => [p.user.id, p.key]));
@@ -78,16 +70,13 @@ export function createChoresService({ tasks, users, crmService, gmailService, wh
       const ofNames = (names) => (names.length ? names : [NOBODY]).map((key) => entries.get(key));
 
       for (const task of work) {
-        const { id, title, status, dueAt, assignedAt, completedAt, creator, assignee } = task;
-        const item = { id, title, status, dueAt, completedAt, creator: creator.name, assignee: assignee.name };
-        const giver = entries.get(ofUser.get(creator.id)); // missing for deactivated people
-        const doer = entries.get(ofUser.get(assignee.id));
-        if (new Date(assignedAt) >= since) giver?.tasks.added.push(item);
-        if (status === 'completed') {
-          if (completedAt && new Date(completedAt) >= since) doer?.tasks.completed.push(item);
-        } else if (new Date(dueAt) < now()) {
-          if (new Date(dueAt) >= startOfToday - MAX_DAYS_LATE * DAY_MS) doer?.tasks.late.push(item);
-        } else if (new Date(dueAt) < startOfToday + DAY_MS) doer?.tasks.today.push(item);
+        const { id, title, status, dueAt, creator, assignee } = task;
+        const item = { id, title, status, dueAt, creator: creator.name };
+        const doer = entries.get(ofUser.get(assignee.id)); // missing for deactivated people
+        const due = new Date(dueAt).getTime();
+        if (due < now()) {
+          if (due >= startOfToday - MAX_DAYS_LATE * DAY_MS) doer?.tasks.late.push(item);
+        } else if (due < startOfToday + DAY_MS) doer?.tasks.today.push(item);
       }
 
       // Nearest date first: yesterday's delay matters more than one from years ago.
@@ -98,27 +87,19 @@ export function createChoresService({ tasks, users, crmService, gmailService, wh
         else if (item.kind !== 'hold' && item.daysLate === 0) list.today.push(short);
         else if (item.kind !== 'hold' && item.daysLate > 0 && item.daysLate <= MAX_DAYS_LATE) list.late.push(short);
       }
-      const savedAt = (item) => `${item.updatedOn} ${item.updatedTime}`;
-      for (const item of [...updates].sort((a, b) => savedAt(b).localeCompare(savedAt(a)))) {
-        if (item.updatedOn >= sinceDay) ofOwner(item.owner).crm.updated.push(item);
+      // Mail of ours that nobody answered is on the Follow-ups page only.
+      for (const { names, ...item } of mail.open) {
+        if (item.type === 'reply') ofNames(names).forEach((p) => p.emails.missed.push(item));
       }
 
-      for (const [source, group] of [[mail, 'emails'], [chat, 'chats']]) {
-        for (const { names, ...item } of source.replies) ofNames(names).forEach((p) => p[group].replied.push(item));
-        for (const { names, ...item } of source.open) {
-          ofNames(names).forEach((p) => p[group][item.type === 'reply' ? 'missed' : 'followUp'].push(item));
-        }
-      }
-
-      const isEmpty = (p) => [p.tasks, p.crm, p.emails, p.chats].every((group) => Object.values(group).every((list) => !list.length));
+      const isEmpty = (p) => [p.tasks, p.crm, p.emails].every((group) => Object.values(group).every((list) => !list.length));
       // Without the CRM there is no team list, so everyone with an account is shown instead.
       const inTeam = new Set(people.filter((p) => p.inCrm || !members.length).map((p) => p.key));
-      const stateOf = ({ replies, open, ...state }) => state;
+      const { open, ...gmail } = mail;
       return {
         today,
-        crm: { configured: crm.configured, error: crmError },
-        gmail: stateOf(mail),
-        whatsapp: stateOf(chat),
+        crm: { configured: crm.configured, error: crmError, loadedAt: crm.loadedAt ?? null },
+        gmail,
         people: [...entries.values()].filter((p) => (actor.role === 'admin'
           ? inTeam.has(p.key) || (p.key === NOBODY && !isEmpty(p)) : p.user?.id === actor.id))
           .sort((a, b) => (a.key === NOBODY) - (b.key === NOBODY) || a.name.localeCompare(b.name)),

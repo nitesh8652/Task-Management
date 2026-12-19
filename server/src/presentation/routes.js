@@ -31,6 +31,7 @@ export function createRoutes({ auth, users, tasks, notes, calendar, followups, c
   router.get('/users', users.list);
   router.post('/users', requireAdmin, users.create);
   router.patch('/users/:id', requireAdmin, users.update);
+  router.delete('/users/:id', requireAdmin, users.remove);
 
   router.get('/tasks', tasks.list);
   router.get('/tasks/calendar', tasks.calendar);
@@ -50,12 +51,10 @@ export function createRoutes({ auth, users, tasks, notes, calendar, followups, c
   router.put('/notes/:id', notes.update);
   router.delete('/notes/:id', notes.remove);
 
-  router.get('/google/status', calendar.status);
-  router.get('/google/connect', calendar.connect('calendar'));
+  router.get('/google/connections', calendar.connections);
+  router.get('/google/connect/:target', calendar.connect);
   router.get('/google/callback', calendar.callback);
-  router.post('/google/disconnect', calendar.disconnect('calendar'));
-  router.get('/google/gmail/connect', calendar.connect('gmail'));
-  router.post('/google/gmail/disconnect', calendar.disconnect('gmail'));
+  router.post('/google/disconnect/:target', calendar.disconnect);
 
   router.get('/google/events', calendar.listEvents);
   router.post('/google/events', calendar.createEvent);

@@ -14,7 +14,6 @@ import { createGoogleCalendarClient } from './data/googleCalendarClient.js';
 import { createGmailClient } from './data/gmailClient.js';
 import { createGmailRepository } from './data/gmailRepository.js';
 import { createCrmRepository } from './data/crmRepository.js';
-import { createWhatsappClient } from './data/whatsappClient.js';
 import { createAiModels } from './data/aiClient.js';
 import { createTokenCipher } from './business/tokenCipher.js';
 import { createAuthService } from './business/authService.js';
@@ -22,10 +21,11 @@ import { createUserService } from './business/userService.js';
 import { createTaskService } from './business/taskService.js';
 import { createNoteService } from './business/noteService.js';
 import { createCalendarService } from './business/calendarService.js';
+import { createGoogleConnectionService } from './business/googleConnectionService.js';
 import { createEventService } from './business/eventService.js';
 import { createGmailService } from './business/gmailService.js';
+import { createDeclineJudge } from './business/declineDetector.js';
 import { createCrmService } from './business/crmService.js';
-import { createWhatsappService } from './business/whatsappService.js';
 import { createAnalysisService } from './business/analysisService.js';
 import { createChoresService } from './business/choresService.js';
 import { createChoresSummaryService } from './business/choresSummaryService.js';
@@ -60,18 +60,23 @@ export function createApp(config, { fetch } = {}) {
   const aiModels = createAiModels(config.ai, fetch);
 
   // 2. Business
-  const userService = createUserService({ users });
-  const authService = createAuthService({ db, users, userService, secret: config.secret });
   const cipher = createTokenCipher(config.secret);
   const calendarService = createCalendarService({ db, calendar, tasks, google, cipher });
   const eventService = createEventService({ calendar, users, google, calendarService });
   const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService });
   const crmService = createCrmService({ crm });
-  const gmailService = createGmailService({ gmail, client: createGmailClient(googleAuth), users, crmService, cipher });
+  const gmailService = createGmailService({
+    gmail, client: createGmailClient(googleAuth), users, crmService, cipher,
+    judgeRefusal: createDeclineJudge(aiModels.find((model) => model.local)), // mail text stays on our own network
+  });
+  const userService = createUserService({ users, calendarService, gmailService });
+  const authService = createAuthService({ db, users, userService, secret: config.secret });
+  const googleConnections = createGoogleConnectionService({
+    auth: googleAuth, services: { calendar: calendarService, gmail: gmailService },
+  });
   const analysisService = createAnalysisService({ crmService, gmailService, aiModels });
-  const whatsappService = createWhatsappService({ client: createWhatsappClient(config.whatsapp, fetch) });
-  const choresService = createChoresService({ tasks, users, crmService, gmailService, whatsappService });
-  const choresSummaryService = createChoresSummaryService({ choresService, aiModels });
+  const choresService = createChoresService({ tasks, users, crmService, gmailService });
+  const choresSummaryService = createChoresSummaryService({ choresService, eventService, aiModels });
   const noteService = createNoteService({ personalNotes, taskNotes });
 
   // 1. Presentation
@@ -92,7 +97,7 @@ export function createApp(config, { fetch } = {}) {
     tasks: createTaskController({ taskService }),
     notes: createNoteController({ noteService }),
     calendar: createCalendarController({
-      calendarService, gmailService, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
+      googleConnections, eventService, appUrl: config.appUrl, secureCookies: config.secureCookies,
     }),
     followups: createFollowupController({ crmService, gmailService, analysisService }),
     chores: createChoresController({ choresService, choresSummaryService }),

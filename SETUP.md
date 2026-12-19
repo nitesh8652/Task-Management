@@ -22,7 +22,9 @@ npm run dev
 ```
 
 Open http://localhost:5173. The first visit asks you to create the admin account.
-The admin then adds everyone else under **Team**.
+The admin then adds everyone else under **Team**. The bin there deletes a person for good: they cannot log in, leave all
+lists, and their email can be used again. Their tasks stay, under their name. The CRM's own team list does not change.
+An email is optional when adding people. Without one, a person logs in with their name and gets no calendar invitations.
 
 Everyone gets their own PANTONE colour automatically, shown in **Team** and in the menu under their name.
 Names appear in their own colour, and tasks and events in the colour of the person who created them.
@@ -41,7 +43,8 @@ To run the built version instead: set `APP_URL=http://localhost:4000` in `.env`,
 3. Create an **OAuth client ID** of type *Web application* with this redirect URI:
    `http://localhost:4000/api/google/callback`
 4. Put the client ID and secret in `.env` and restart.
-5. Everyone then opens **Calendar > Google sync** and chooses **Connect Google Calendar** to connect their own account.
+5. Everyone then opens **Connections** and chooses **Connect Calendar and Gmail**: one sign-in for both. Gmail needs section 4
+   first. To use two accounts, or only one of them, use the buttons next to each. An expired sign-in shows there in red.
 
 Each task is one event that ends at the due time:
 
@@ -76,7 +79,8 @@ The **Follow-ups** page shows who has not been followed up. It only reads: nothi
 
 **CRM** (admins only). Set `CRM_MCP_URL` in `.env` to the address of the CRM's read-only MCP server. The address
 contains its access key, so treat it like a password. The page shows open proposals (not declined or disbursed),
-planned calls, and mandates that end within 30 days. It is read again when the last copy is over a minute old.
+planned calls, and mandates that end within 30 days. It is read when someone opens or refreshes
+the page and the last copy is over a minute old (team names and contacts: an hour), not continuously.
 
 **Gmail** (everyone, each person sees only their own):
 
@@ -84,11 +88,15 @@ planned calls, and mandates that end within 30 days. It is read again when the l
 2. On the OAuth consent screen, under data access, add the scope `https://www.googleapis.com/auth/gmail.readonly`.
    While the app is in "Testing", everyone who connects must be a test user, and connections end after 7 days.
    Google calls this scope "restricted": publishing the app for anyone outside your own Google Workspace needs its review.
-3. The redirect URI stays the same. Open **Follow-ups** and choose **Connect Gmail**. It may be another account than
-   the calendar's.
+3. The redirect URI stays the same. Connect under **Connections**. It may be another account than the calendar's.
 
 - *Missed messages*: the last mail is from them, more than 24 hours ago.
 - *Missed follow-ups*: the last mail is from us, and nobody answered for 3 days.
+- Refused deals are left out, on the Chores page too: the newest mail from them says no ("not interested", "we will pass",
+  "the proposal is rejected"), or we wrote so after it. A new mail from them without a refusal brings the conversation
+  back. Phrases are checked first (`server/src/business/declineDetector.js`; add missing ones there). Doubtful sentences
+  with "if", "but" or a question mark do not count. If a local model is set up (`AI_LOCAL_URL`), it reads the text of the
+  other open mails in the background, one by one after each check. Mail text for this never goes to OpenAI.
 - The subject of each mail is a link that opens the conversation in Gmail.
 - One-time codes (OTP) and mail from job portals (Naukri and others), Google products and social networks never count.
   Neither does anything Gmail sorts under *Promotions*, *Social*, *Updates* or *Forums*, even from a client.
@@ -111,38 +119,35 @@ names, subjects and previews of waiting mail to the chosen model. The last resul
 
 ## Chores
 
-The **Chores** page shows a person's day: what to do today, what is pending and what is done. Everyone sees their own;
+The **Chores** page shows what is pending for a person. Everyone sees their own;
 admins choose a name from the CRM's team list.
-It joins four sources and changes nothing in them:
+**Hide members** lets an admin leave names out of that list. It is remembered per admin in the browser and hides no work
+from anyone else.
+**Refresh CRM data** reads the CRM again at once; **Refresh** may reuse a copy that is up to a minute old.
+The page joins three sources and changes nothing in them:
 
-- **Tasks** of this app: added (given to anyone), completed, due today and late.
-- **CRM**: follow-ups and calls due today or late, mandates ending, and updates: deals, calls, discussions and approvals saved in the
-  period, by the time the CRM saved them. The CRM stores who *owns* a deal or call, not who typed the change, so an
-  update counts for the owner. Deals on hold are left out of the pending list.
+- **Tasks** of this app: due today and late.
+- **CRM**: follow-ups and calls due today or late, and mandates ending, for the owner named in the CRM. Deals on hold
+  are left out of the pending list.
 - Tasks and CRM follow-ups more than 2 weeks late are left out of the pending list and the AI summary.
-- **Gmail** that an admin connected on the Follow-ups page, so connect the shared mailbox there, not a private one:
+- **Gmail** that an admin connected under **Connections**, so connect the shared mailbox there, not a private one:
   each person sees the subject, sender and preview of mail in it that is theirs. With several admins, the mailbox connected
   first is used, but an admin who connected one sees their own. A mail belongs to
   whoever signed it (*Regards, Diya*) or is greeted (*Dear Diya*), otherwise to the address it was sent to or from; the
-  newest mail that names someone decides. Green is replied, red is not answered. Mail without a name is under
+  newest mail that names someone decides. Mail without a name is under
   *No one named*. To find the names, the server reads the text of each mail; it is kept in memory only.
 
-- **WhatsApp** of the team's shared number: set `WHATSAPP_MCP_URL` in `.env` to the address of its read-only MCP server.
-  The address contains its access key, so treat it like a password. The last 14 days of up to 200 chats are read, and an
-  open page updates every minute. Nothing can be sent, and messages stay in the server's memory.
-  - *Pending*: the last message is theirs. "Ok", "Thank you", emojis and one-time codes do not count.
-  - *Remind* (under *To do today*): the last message is ours, and nobody answered for 3 days.
-  - *Done*: chats we answered in the period.
-  - WhatsApp does not say which colleague wrote. A chat belongs to the team member named in its newest message that names
-    one. Otherwise the company decides, found by the phone number in the CRM, the saved chat name or the messages: the
-    chat goes to that company's owner in the CRM. Everything else is under *No one named*.
-  - Admins see every chat, including private ones on that number. Others see the chats that belong to them.
+The page lists what is pending in the CRM and in tasks. Unanswered mail is only in the AI summary, so it shows after someone
+presses **Write summary**.
 
-The page lists what is pending and done in Gmail, WhatsApp and the CRM separately, and each entry names its
-source. The AI summary names the source too.
-
-**Write summary** lets AI say what is pending and what is not for the chosen person. It gets the numbers and a few company names, mail subjects and names of WhatsApp chats, but no chat messages. It uses the model in
-`AI_DEFAULT`; only admins can choose another. It counts towards the 20 analyses an hour.
+**Write summary** lets AI say what is pending for the chosen person and what to do first. It lists every unanswered email with a
+link, what the sender wants and what to reply. The AI gets the person's name, CRM follow-ups with the end of their comments,
+task titles, and the sender, subject and preview of each email, not the whole mail. A model with little room notes only the
+newest emails; the others are listed without a note. It uses the model in `AI_DEFAULT` unless the person chooses another, and
+counts towards the 20 analyses an hour.
+It also lists the meetings of today and the next 6 days with their titles, read from the Google Calendar
+of whoever asks. Looking at a colleague shows all of them if both connected the same Google account, otherwise only
+meetings that colleague made or is invited to. Titles of meetings do not go to the AI.
 
 People are matched by email, then by name, so use the same name here and in the CRM.
 
