@@ -124,7 +124,7 @@ admins choose a name from the CRM's team list.
 **Hide members** lets an admin leave names out of that list. It is remembered per admin in the browser and hides no work
 from anyone else.
 **Refresh CRM data** reads the CRM again at once; **Refresh** may reuse a copy that is up to a minute old.
-The page joins three sources and changes nothing in them:
+The page joins three sources and never changes the CRM or Gmail:
 
 - **Tasks** of this app: due today and late.
 - **CRM**: follow-ups and calls due today or late, and mandates ending, for the owner named in the CRM. Deals on hold
@@ -137,14 +137,36 @@ The page joins three sources and changes nothing in them:
   newest mail that names someone decides. Mail without a name is under
   *No one named*. To find the names, the server reads the text of each mail; it is kept in memory only.
 
+**Mark as completed** moves an entry to **Completed** at the bottom, where it stays for 45 days; **Reopen** undoes it.
+For a task it changes the task's status, so only the person doing it can. A CRM entry is marked in this app only: the CRM
+and the Follow-ups page still show it until someone updates the CRM, and a new follow-up date there makes it pending again.
+**Add comment** works on every entry. Comments are saved in this app and seen by that person and admins.
+
 The page lists what is pending in the CRM and in tasks. Unanswered mail is only in the AI summary, so it shows after someone
 presses **Write summary**.
+
+**WhatsApp** (optional). Set `WHATSAPP_MCP_URL` to the address of its read-only MCP server, which contains its key, and set up
+the local model. **Write summary** then first collects what is pending and looks each entry up in WhatsApp:
+
+- It reads the 200 newest chats of the last 14 days. Messages count when they are newer than the CRM entry's last update, the
+  task or the mail.
+- A chat belongs to a company when its name shows the company, its initials (*CMSPL*) or a phone number from the CRM. Elsewhere
+  a message that names the company counts, with the few around it. For tasks the company must be in the title. Numbers that
+  WhatsApp hides, or that the server shows for several chats, are ignored.
+- The local model decides if a message settles the entry; promises and "under process" do not. It must quote the message, and
+  the app checks the quote. Settled entries leave the pending lists and the summary, and show under **Settled on WhatsApp**
+  with the quote. **Keep pending** puts one back. An entry that changes in the CRM is pending again.
+- WhatsApp messages never go to OpenAI, even if it writes the summary. They are kept in memory only: after a restart of the
+  server everything is pending until the next summary. The person whose chore it is and admins see the quote.
 
 **Write summary** lets AI say what is pending for the chosen person and what to do first. It lists every unanswered email with a
 link, what the sender wants and what to reply. The AI gets the person's name, CRM follow-ups with the end of their comments,
 task titles, and the sender, subject and preview of each email, not the whole mail. A model with little room notes only the
 newest emails; the others are listed without a note. It uses the model in `AI_DEFAULT` unless the person chooses another, and
 counts towards the 20 analyses an hour.
+The AI does one request at a time for the whole app; others wait in order and see how many are before them. **Stop** ends
+your own request, waiting or running. The analysis on the Follow-ups page uses the same queue, and the background search
+for refused deals lets people go first.
 It also lists the meetings of today and the next 6 days with their titles, read from the Google Calendar
 of whoever asks. Looking at a colleague shows all of them if both connected the same Google account, otherwise only
 meetings that colleague made or is invited to. Titles of meetings do not go to the AI.

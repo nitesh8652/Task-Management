@@ -1,6 +1,7 @@
-import { CircleCheck, Clock, DatabaseZap, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
+import { CircleCheck, DatabaseZap, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ChoreRow } from '../components/ChoreRow.jsx';
 import { ChoresSummary } from '../components/ChoresSummary.jsx';
 import { NameTag } from '../components/NameTag.jsx';
 import { Button, Empty, ErrorMessage, Loading, PageHeader } from '../components/ui.jsx';
@@ -12,36 +13,8 @@ import { usePolling } from '../lib/usePolling.js';
 import { useSubmit } from '../lib/useSubmit.js';
 
 const PAGE = 10;
-const TONES = {
-  bad: { box: 'bg-danger-tint text-danger', icon: X },
-  wait: { box: 'bg-tint text-brand-ink', icon: Clock },
-};
 
-function Badge({ tone, children }) {
-  const { box, icon: Icon } = TONES[tone];
-  return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${box}`}>
-      <Icon className="size-3.5" aria-hidden />{children}
-    </span>
-  );
-}
-
-/** One line of work. Everything on this page has this shape. */
-function Row({ source, title, detail, note, badge, tone }) {
-  return (
-    <li className="flex flex-col items-start gap-1.5 px-4 py-3 sm:flex-row sm:gap-4">
-      <div className="min-w-0 flex-1 text-sm">
-        <p className="font-semibold break-words">{title}</p>
-        <p className="mt-0.5 text-xs font-semibold text-muted">{source}</p>
-        {detail && <p className="mt-0.5 break-words text-muted">{detail}</p>}
-        {note && <p className="mt-0.5 line-clamp-2 break-words text-muted">{note}</p>}
-      </div>
-      <Badge tone={tone}>{badge}</Badge>
-    </li>
-  );
-}
-
-function Section({ title, hint, rows, empty }) {
+function Section({ title, hint, rows, empty, onChanged }) {
   const [limit, setLimit] = useState(PAGE);
   return (
     <section>
@@ -50,7 +23,7 @@ function Section({ title, hint, rows, empty }) {
       {rows.length === 0 && <p className="rounded-lg border border-dashed border-line px-4 py-5 text-sm text-muted">{empty}</p>}
       {rows.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-          {rows.slice(0, limit).map((row) => <Row key={row.key} {...row} />)}
+          {rows.slice(0, limit).map(({ key, ...row }) => <ChoreRow key={key} {...row} onChanged={onChanged} />)}
         </ul>
       )}
       {rows.length > limit && (
@@ -65,19 +38,41 @@ function Section({ title, hint, rows, empty }) {
 
 const dealOf = (item) => `${item.company ?? 'Unknown company'}${item.lender ? ` with ${item.lender}` : ''}`;
 const crmRow = (item, rest) => ({
-  key: `crm-${item.id}`,
+  key: `crm-${item.id}-${item.due}`,
+  item,
   source: 'CRM',
-  title: `${item.kind === 'call' ? 'Call' : 'Follow up'}: ${dealOf(item)}`,
+  title: item.kind === 'mandate' ? `Mandate: ${item.company}` : `${item.kind === 'call' ? 'Call' : 'Follow up'}: ${dealOf(item)}`,
   detail: [item.status, item.pendingWith && `Pending with ${item.pendingWith}`, item.due && `Due ${formatDate(item.due)}`].filter(Boolean).join(' · '),
   note: item.comment,
   ...rest,
 });
 const taskRow = (item, rest) => ({
-  key: `task-${item.id}`, source: 'Task in this app', title: `Task: ${item.title}`, detail: `Given by ${item.creator}, due ${formatDateTime(item.dueAt)}`, ...rest,
+  key: `task-${item.id}`, item, source: 'Task in this app', title: `Task: ${item.title}`, detail: `Given by ${item.creator}, due ${formatDateTime(item.dueAt)}`, ...rest,
 });
 
-function Person({ person }) {
-  const { tasks, crm } = person;
+const mailRow = (item, rest) => ({
+  key: item.key,
+  item,
+  source: 'Gmail',
+  name: item.subject,
+  title: (
+    <>
+      Email: <a href={item.link} target="_blank" rel="noreferrer" title="Open in Gmail"
+        className="text-brand-ink underline underline-offset-2 hover:no-underline">{item.subject}</a>
+    </>
+  ),
+  detail: `From ${item.person.name || item.person.email}, ${formatDateTime(item.at)}`,
+  ...rest,
+});
+const ROWS = { crm: crmRow, task: taskRow, mail: mailRow };
+const settledRow = (item) => ROWS[item.type](item, { tone: 'whatsapp', badge: 'Settled' });
+
+const doneRow = (item) => (item.kind ? crmRow : taskRow)(item, {
+  tone: 'done', badge: 'Completed', note: `Completed by ${item.completedBy}, ${formatDateTime(item.completedAt)}`,
+});
+
+function Person({ person, onChanged }) {
+  const { tasks, crm, settled, done } = person;
   const openTasks = [
     ...tasks.today.map((t) => taskRow(t, { tone: 'wait', badge: 'Due today' })),
     ...tasks.late.map((t) => taskRow(t, { tone: 'bad', badge: 'Late' })),
@@ -87,14 +82,20 @@ function Person({ person }) {
     ...crm.late.map((i) => crmRow(i, { tone: 'bad', badge: `${formatDays(i.daysLate)} late` })),
   ];
   const mandates = crm.mandates.map((i) => crmRow(i, {
-    title: `Mandate: ${i.company}`, tone: 'wait', badge: i.daysLate === 0 ? 'Ends today' : `Ends in ${formatDays(-i.daysLate)}`,
+    tone: 'wait', badge: i.daysLate === 0 ? 'Ends today' : `Ends in ${formatDays(-i.daysLate)}`,
   }));
   return (
     <div className="space-y-8">
       <Section title="Pending in CRM" hint="Follow-ups and calls due today or up to 2 weeks late, newest first."
-        rows={openCrm} empty="Nothing in the CRM is due today or late from the last 2 weeks." />
-      {openTasks.length > 0 && <Section title="Pending tasks" hint="Tasks in this app, due today or up to 2 weeks late." rows={openTasks} />}
-      {mandates.length > 0 && <Section title="Mandates ending in CRM" hint="Within the next 30 days." rows={mandates} />}
+        rows={openCrm} onChanged={onChanged} empty="Nothing in the CRM is due today or late from the last 2 weeks." />
+      {openTasks.length > 0 && <Section title="Pending tasks" hint="Tasks in this app, due today or up to 2 weeks late." rows={openTasks} onChanged={onChanged} />}
+      {mandates.length > 0 && <Section title="Mandates ending in CRM" hint="Within the next 30 days." rows={mandates} onChanged={onChanged} />}
+      {settled.length > 0 && (
+        <Section title="Settled on WhatsApp" rows={settled.map(settledRow)} onChanged={onChanged}
+          hint="The AI found these settled in a WhatsApp message, so they are not pending any more. Check the message and put back what is still open." />
+      )}
+      <Section title="Completed" hint="From the last 45 days, newest first. Completing a CRM entry here does not change the CRM."
+        rows={done.map(doneRow)} onChanged={onChanged} empty="Nothing has been marked as completed yet." />
     </div>
   );
 }
@@ -225,8 +226,8 @@ export default function ChoresPage() {
                 </div>
               ))}
             </dl>
-            <ChoresSummary key={`summary-${person.key}`} person={person.key} />
-            <Person key={person.key} person={person} />
+            <ChoresSummary key={`summary-${person.key}`} person={person.key} onWritten={reload} />
+            <Person key={person.key} person={person} onChanged={reload} />
           </>
         )}
       </div>

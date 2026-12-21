@@ -69,6 +69,11 @@ export function createTaskRepository(db) {
     async listOpen() {
       return (await db.query(`${SELECT} WHERE t.status <> 'completed' ORDER BY t.due_at, t.id`)).map(toTask);
     },
+    /** Newest first. */
+    async listCompletedSince(since) {
+      return (await db.query(
+        `${SELECT} WHERE t.status = 'completed' AND t.completed_at >= ? ORDER BY t.completed_at DESC, t.id DESC`, [since])).map(toTask);
+    },
     async countByStatus(filter) {
       const { sql, params } = where({ ...filter, status: undefined });
       const rows = await db.query(

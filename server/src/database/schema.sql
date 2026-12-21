@@ -88,3 +88,28 @@ CREATE TABLE IF NOT EXISTS tm_gmail_connections (
   connected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES tm_users(id)
 );
+
+-- Comments on the entries of the Chores page. item_ref is "task-5" or, for the CRM, "deal-5", "call-5" or "mandate-5".
+CREATE TABLE IF NOT EXISTS tm_chore_comments (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  item_ref VARCHAR(40) NOT NULL,
+  author_id INT UNSIGNED NOT NULL,
+  body TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_chore_comments_item (item_ref),
+  FOREIGN KEY (author_id) REFERENCES tm_users(id)
+);
+
+-- CRM entries marked as completed here, because the CRM itself is only read. Each counts for one due date:
+-- a new follow-up date in the CRM is new work. item is a copy, so it still shows after the CRM moves on.
+CREATE TABLE IF NOT EXISTS tm_chore_completions (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  item_ref VARCHAR(40) NOT NULL,
+  due CHAR(10) NOT NULL,
+  item JSON NOT NULL,
+  completed_by INT UNSIGNED NOT NULL,
+  completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_chore_completions (item_ref, due),
+  INDEX idx_chore_completions_date (completed_at),
+  FOREIGN KEY (completed_by) REFERENCES tm_users(id)
+);

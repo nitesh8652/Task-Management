@@ -1,15 +1,25 @@
+import { createAiQueue } from './aiQueue.js';
+
 const ENDPOINT = 'https://api.openai.com/v1/responses';
 
 const ANSWER_TOKENS = 1000; // room a local model keeps for its answer, unless the caller needs more
 const BYTES_PER_TOKEN = 3; // cautious: English text has about 4
 
-/** The models that are set up, the default first. Each answers with JSON that follows a schema. */
-export function createAiModels({ key, model, local, defaultModel }, fetch = globalThis.fetch) {
+/**
+ * The models that are set up, the default first. Each answers with JSON that follows a schema.
+ * ask() waits its turn in the queue. signal stops it; background lets people go first.
+ * inTurn: the caller already runs in the queue, for work that takes several questions.
+ */
+export function createAiModels({ key, model, local, defaultModel }, fetch = globalThis.fetch, queue = createAiQueue()) {
   return [
     key && createOpenAiModel({ key, model }, fetch),
     local?.url && local.model && createLocalModel(local, fetch),
-  ].filter(Boolean).sort((a, b) => (b.id === defaultModel) - (a.id === defaultModel));
+  ].filter(Boolean).sort((a, b) => (b.id === defaultModel) - (a.id === defaultModel))
+    .map((ai) => ({ ...ai, ask: (question) => (question.inTurn ? ai.ask(question) : queue.run(() => ai.ask(question), question)) }));
 }
+
+/** The time limit starts when it is this request's turn. */
+const limit = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), signal].filter(Boolean));
 
 function createOpenAiModel({ key, model }, fetch) {
   return {
@@ -17,7 +27,7 @@ function createOpenAiModel({ key, model }, fetch) {
     name: `OpenAI ${model}`,
     local: false,
     maxBytes: () => Infinity,
-    async ask({ instructions, input, schema }) {
+    async ask({ instructions, input, schema, signal }) {
       const res = await fetch(ENDPOINT, {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -28,7 +38,7 @@ function createOpenAiModel({ key, model }, fetch) {
           text: { format: { type: 'json_schema', name: 'answer', strict: true, schema } },
           store: false, // OpenAI does not keep the request for later retrieval
         }),
-        signal: AbortSignal.timeout(120_000),
+        signal: limit(120_000, signal),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}: ${body.error?.code ?? body.error?.type ?? 'unknown error'}`);
@@ -47,7 +57,7 @@ function createLocalModel({ url, key, model, contextTokens }, fetch) {
     local: true,
     // Ollama silently cuts off what does not fit, instructions first. Callers must stay below this.
     maxBytes: (answerTokens = ANSWER_TOKENS) => (contextTokens - answerTokens) * BYTES_PER_TOKEN,
-    async ask({ instructions, input, schema, answerTokens = ANSWER_TOKENS }) {
+    async ask({ instructions, input, schema, answerTokens = ANSWER_TOKENS, signal }) {
       const res = await fetch(`${url.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -58,7 +68,7 @@ function createLocalModel({ url, key, model, contextTokens }, fetch) {
           reasoning_effort: 'none', // thinking would use up the small context
           max_tokens: answerTokens,
         }),
-        signal: AbortSignal.timeout(280_000), // slow without a graphics card; fetch itself gives up after 300 s
+        signal: limit(280_000, signal), // slow without a graphics card; fetch itself gives up after 300 s
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(`Local AI HTTP ${res.status}`);

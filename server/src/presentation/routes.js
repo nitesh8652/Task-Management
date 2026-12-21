@@ -69,8 +69,12 @@ export function createRoutes({ auth, users, tasks, notes, calendar, followups, c
   router.post('/followups/analysis', requireAdmin, analysisLimit, followups.analyse);
 
   router.get('/chores', chores.overview); // the service limits non-admins to their own work
+  router.post('/chores/items/:ref/comments', chores.comment);
+  router.put('/chores/items/:ref/completed', chores.setCompleted);
+  router.post('/chores/keep-pending', chores.keepPending);
   router.get('/chores/summary', chores.latestSummary);
-  router.post('/chores/summary', analysisLimit, chores.summarise);
+  router.post('/chores/summary', analysisLimit, chores.startSummary);
+  router.delete('/chores/summary', chores.stopSummary);
 
   router.use(() => { throw notFound(); });
   return router;

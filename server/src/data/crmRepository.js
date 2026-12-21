@@ -65,12 +65,12 @@ export function createCrmRepository({ url }, fetch = globalThis.fetch) {
       return rows.map(toItem('mandate'));
     },
 
-    /** Email addresses of borrowers and lenders. One field may hold several addresses. */
+    /** Email addresses and phone numbers of borrowers and lenders. One field may hold several. */
     async contacts() {
       const of = (table, parent) => queryAll((after) => `
-        SELECT c.id, c.emailAddress AS emails, TRIM(p.name) AS company
+        SELECT c.id, COALESCE(c.emailAddress, '') AS emails, c.mobileNumber AS phones, TRIM(p.name) AS company
         FROM ${table} c JOIN ${parent} p ON p.id = c.C_id
-        WHERE c.id > ${after} AND c.emailAddress LIKE '%@%' ORDER BY c.id`);
+        WHERE c.id > ${after} AND (c.emailAddress LIKE '%@%' OR c.mobileNumber <> '') ORDER BY c.id`);
       return (await Promise.all([of('borrowercontactdetailes', 'borrowers'), of('lendercontactdetailes', 'lenders')])).flat();
     },
     team: () => query(`

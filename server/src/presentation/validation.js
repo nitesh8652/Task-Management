@@ -77,6 +77,11 @@ export const schemas = {
   chores: z.object({
     person: z.string().max(40).default(''), fresh: z.literal('1').optional().transform(Boolean),
   }),
+  choreRef: z.string().regex(/^(task|deal|call|mandate)-\d{1,15}$/, 'This entry does not exist.'),
+  choreComment: z.object({ body: text('Comment', 2000) }),
+  choreKey: z.object({ key: z.string().min(1).max(300) }),
+  // due says which follow-up of a CRM entry is meant; tasks need none.
+  choreCompleted: z.object({ completed: z.boolean(), due: z.iso.date().optional() }),
   analysis: z.object({ model: z.string().max(40).optional() }),
   googleTarget: z.enum(['both', 'calendar', 'gmail']),
   googleService: z.enum(['calendar', 'gmail']),

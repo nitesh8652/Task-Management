@@ -58,7 +58,7 @@ export function createDeclineJudge(ai) {
   if (!ai) return null;
   return async ({ subject, text }) => {
     const { verdict, quote } = await ai.ask({
-      instructions: INSTRUCTIONS, input: { email: { subject, text } }, schema: SCHEMA, answerTokens: ANSWER_TOKENS,
+      instructions: INSTRUCTIONS, input: { email: { subject, text } }, schema: SCHEMA, answerTokens: ANSWER_TOKENS, background: true,
     });
     const said = wordsOf(quote ?? '');
     // An invented quote means an invented refusal.

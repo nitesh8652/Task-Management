@@ -1,8 +1,9 @@
-import { Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { Sparkles, Square } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { formatDate, formatDateTime, formatDays } from '../lib/format.js';
 import { useLoad } from '../lib/useLoad.js';
+import { usePolling } from '../lib/usePolling.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { Button, ErrorMessage, inputClass } from './ui.jsx';
 
@@ -12,8 +13,18 @@ const NO_MEETINGS = {
   unknown: 'Not known: this person has no account in this app.',
   error: 'Google Calendar could not be read. Try again later.',
 };
+
+/** What the check on WhatsApp found. */
+function whatsappText({ state, matched, settled }) {
+  if (state === 'error') return 'Could not be checked, so everything is still listed as pending.';
+  if (state === 'no_model') return 'Not checked. This needs the AI model on your own network.';
+  if (!matched) return 'No newer messages about these entries were found.';
+  return `Messages were found for ${matched} ${matched === 1 ? 'entry' : 'entries'}. ${settled ? `${settled} settled there, listed below and no longer pending.` : 'None is settled there.'}`;
+}
+
 const MAX_MEETINGS = 10;
 const MAILS = 10;
+const CHECK_MS = 2000; // while the AI writes or the request waits
 
 function Meetings({ state, items }) {
   if (!items.length) return <span className="text-muted">{NO_MEETINGS[state]}</span>;
@@ -98,20 +109,32 @@ function Mails({ items, from }) {
 }
 
 /** One person's open work in words, written by AI on request. */
-export function ChoresSummary({ person }) {
+export function ChoresSummary({ person, onWritten }) {
   const path = `/chores/summary?${new URLSearchParams({ person })}`;
   const { data, error, reload } = useLoad(path);
   const [choice, setChoice] = useState(null);
-  const [isNew, setIsNew] = useState(false); // written just now, so it flows in
+  const [before, setBefore] = useState(); // when the summary shown at the last click was written, or null
   const models = data?.models ?? [];
   const summary = data?.summary;
   const find = (id) => models.find((m) => m.id === id);
   const model = find(choice) ?? find(summary?.model.id) ?? models[0];
   const run = useSubmit(async () => {
+    setBefore(summary?.createdAt ?? null);
     await api.post(path, { model: model.id });
     await reload();
-    setIsNew(true);
   });
+  const stop = useSubmit(async () => {
+    await api.delete(path);
+    await reload();
+  });
+  const job = data?.job;
+  const busy = run.busy || Boolean(job);
+  const isWaiting = typeof job?.ahead === 'number';
+  const isNew = before !== undefined && Boolean(summary) && summary.createdAt !== before; // written just now, so it flows in
+  usePolling(reload, busy, CHECK_MS);
+  // The check on WhatsApp may have taken entries off the lists below.
+  const writtenAt = isNew ? summary.createdAt : null;
+  useEffect(() => { if (writtenAt) onWritten(); }, [writtenAt, onWritten]);
   if (data && !model) return null; // no AI is set up
   // Each part starts when the one before it is written.
   const starts = [];
@@ -125,34 +148,49 @@ export function ChoresSummary({ person }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 id="summary-title" className="text-lg font-semibold">What is pending</h2>
-          {summary && !run.busy && <p className="text-sm text-muted">Written by {summary.model.name}, {formatDateTime(summary.createdAt)}</p>}
+          {summary && !busy && <p className="text-sm text-muted">Written by {summary.model.name}, {formatDateTime(summary.createdAt)}</p>}
         </div>
         {model && (
           <div className="flex flex-wrap items-center gap-2">
             {models.length > 1 && (
-              <select aria-label="AI model" value={model.id} disabled={run.busy} onChange={(e) => setChoice(e.target.value)}
+              <select aria-label="AI model" value={model.id} disabled={busy} onChange={(e) => setChoice(e.target.value)}
                 className={`${inputClass} sm:w-72`}>
                 {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
             )}
-            <Button icon={Sparkles} disabled={run.busy} onClick={() => run.submit()}>
-              {run.busy ? 'Writing' : summary ? 'Write again' : 'Write summary'}
-            </Button>
+            {busy ? (
+              <Button variant="danger" icon={Square} busy={stop.busy} onClick={() => stop.submit()}>Stop</Button>
+            ) : (
+              <Button icon={Sparkles} onClick={() => run.submit()}>{summary ? 'Write again' : 'Write summary'}</Button>
+            )}
           </div>
         )}
       </div>
       <div className="mt-3 space-y-4">
         <ErrorMessage onRetry={reload}>{error}</ErrorMessage>
-        <ErrorMessage>{run.error}</ErrorMessage>
-        {model && (!summary || run.busy || model.id !== summary.model.id) && (
+        <ErrorMessage>{stop.error || run.error || (!busy && data?.failure)}</ErrorMessage>
+        {model && (!summary || busy || model.id !== summary.model.id) && (
           <p className="max-w-2xl text-sm text-muted">
             {model.local
               ? 'The AI server on your own network reads the list and the beginning of each email. It can take a few minutes.'
               : 'This sends this person’s name, CRM follow-ups with comments, task titles, and the sender, subject and beginning of each email to OpenAI. It can take a minute.'}
           </p>
         )}
-        {run.busy && <Skeleton />}
-        {summary && !run.busy && (
+        {isWaiting && (
+          <p role="status" className="rounded-md bg-tint px-4 py-3 text-sm">
+            <span className="font-semibold">In the queue. </span>
+            {job.ahead > 0
+              ? `The AI writes for one person at a time. ${job.ahead} ${job.ahead === 1 ? 'request is' : 'requests are'} before yours, and yours starts by itself.`
+              : 'Yours is next and starts by itself.'}
+          </p>
+        )}
+        {job?.whatsapp && (
+          <p role="status" className="text-sm font-semibold text-brand-ink">
+            {job.whatsapp.total === null ? 'Reading WhatsApp' : `Checking WhatsApp: ${job.whatsapp.done + 1} of ${job.whatsapp.total}`}
+          </p>
+        )}
+        {busy && !isWaiting && <Skeleton />}
+        {summary && !busy && (
           <>
             <p className="font-semibold"><Flow text={summary.headline} from={startOf(0)} /></p>
             <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[7rem_1fr]">
@@ -160,6 +198,12 @@ export function ChoresSummary({ person }) {
               <dd className="break-words"><Flow text={summary.pending} from={startOf(1)} /></dd>
               <dt className="font-semibold text-brand-ink">Do first</dt>
               <dd className="break-words"><Flow text={summary.next} from={startOf(2)} /></dd>
+              {summary.whatsapp && (
+                <>
+                  <dt className="font-semibold">WhatsApp</dt>
+                  <dd className="break-words"><span {...late}>{whatsappText(summary.whatsapp)}</span></dd>
+                </>
+              )}
               <dt className="font-semibold">Meetings</dt>
               <dd className="break-words"><div {...late}><Meetings {...summary.meetings} /></div></dd>
             </dl>

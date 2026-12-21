@@ -33,6 +33,7 @@ export function loadConfig() {
       redirectUri: env.GOOGLE_REDIRECT_URI,
     },
     crm: { url: env.CRM_MCP_URL },
+    whatsapp: { url: env.WHATSAPP_MCP_URL },
     ai: {
       defaultModel: env.AI_DEFAULT || 'openai',
       key: env.AI_KEY,

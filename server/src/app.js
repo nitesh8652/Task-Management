@@ -13,8 +13,11 @@ import { createGoogleAuthClient } from './data/googleAuthClient.js';
 import { createGoogleCalendarClient } from './data/googleCalendarClient.js';
 import { createGmailClient } from './data/gmailClient.js';
 import { createGmailRepository } from './data/gmailRepository.js';
+import { createChoreRepository } from './data/choreRepository.js';
+import { createWhatsappRepository } from './data/whatsappRepository.js';
 import { createCrmRepository } from './data/crmRepository.js';
 import { createAiModels } from './data/aiClient.js';
+import { createAiQueue } from './data/aiQueue.js';
 import { createTokenCipher } from './business/tokenCipher.js';
 import { createAuthService } from './business/authService.js';
 import { createUserService } from './business/userService.js';
@@ -27,6 +30,7 @@ import { createGmailService } from './business/gmailService.js';
 import { createDeclineJudge } from './business/declineDetector.js';
 import { createCrmService } from './business/crmService.js';
 import { createAnalysisService } from './business/analysisService.js';
+import { createWhatsappService } from './business/whatsappService.js';
 import { createChoresService } from './business/choresService.js';
 import { createChoresSummaryService } from './business/choresSummaryService.js';
 import { createSessionCookie } from './presentation/middleware/auth.js';
@@ -56,8 +60,10 @@ export function createApp(config, { fetch } = {}) {
   const googleAuth = createGoogleAuthClient(config.google, fetch);
   const google = createGoogleCalendarClient(googleAuth);
   const gmail = createGmailRepository(db);
+  const chores = createChoreRepository(db);
   const crm = createCrmRepository(config.crm, fetch);
-  const aiModels = createAiModels(config.ai, fetch);
+  const aiQueue = createAiQueue();
+  const aiModels = createAiModels(config.ai, fetch, aiQueue);
 
   // 2. Business
   const cipher = createTokenCipher(config.secret);
@@ -75,8 +81,13 @@ export function createApp(config, { fetch } = {}) {
     auth: googleAuth, services: { calendar: calendarService, gmail: gmailService },
   });
   const analysisService = createAnalysisService({ crmService, gmailService, aiModels });
-  const choresService = createChoresService({ tasks, users, crmService, gmailService });
-  const choresSummaryService = createChoresSummaryService({ choresService, eventService, aiModels });
+  const whatsappService = createWhatsappService({
+    whatsapp: createWhatsappRepository(config.whatsapp, fetch),
+    crmService,
+    ai: aiModels.find((model) => model.local), // private messages stay on our own network
+  });
+  const choresService = createChoresService({ tasks, users, chores, taskService, crmService, gmailService, whatsappService });
+  const choresSummaryService = createChoresSummaryService({ choresService, eventService, whatsappService, aiModels, aiQueue });
   const noteService = createNoteService({ personalNotes, taskNotes });
 
   // 1. Presentation

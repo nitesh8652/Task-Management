@@ -19,12 +19,13 @@ const eventsOf = (email) => {
 const googleCalls = [];
 const down = new Set(); // accounts whose calendar is failing
 const expired = new Set(); // accounts whose sign-in Google no longer accepts
-async function fakeGoogle(url, { method = 'GET', body, headers } = {}) {
+async function fakeGoogle(url, { method = 'GET', body, headers, signal } = {}) {
   const { hostname, pathname, searchParams } = new URL(url);
   const reply = (status, json) => new Response(json ? JSON.stringify(json) : null, { status });
   if (hostname === 'crm.test') return fakeCrm(JSON.parse(body));
+  if (hostname === 'whatsapp.test') return fakeWhatsapp(JSON.parse(body));
   if (hostname === 'ollama.test') return fakeLocalAi(JSON.parse(body), reply);
-  if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply);
+  if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply, signal);
   if (hostname === 'oauth2.googleapis.com') {
     const email = body.get('code') ?? body.get('refresh_token').slice(3);
     if (expired.has(email)) return reply(400, { error: 'invalid_grant' });
@@ -136,20 +137,39 @@ const says = (text, mailed) => ({ ...mailed, snippet: text });
 mail.refused = [says('We are not interested.', message(60, 'cfo@alpha.in', ME))];
 mail.refusedAndThanked = [says('We will pass on this opportunity.', message(200, 'cfo@alpha.in', ME)), message(100, ME, 'cfo@alpha.in', sent)];
 const mailReads = [];
+const whatsappQuestions = [];
+const indiaTime = (hours) => new Date(Date.now() + 5.5 * 3_600_000 - hours * 3_600_000).toISOString().slice(0, 16).replace('T', ' ');
+let whatsappDown = false;
+function fakeWhatsapp({ params: { name } }) {
+  if (whatsappDown) return new Response('', { status: 502 });
+  const text = name === 'list_chats' ? `Alpha - Bank  |  group  |  last: ${indiaTime(1)}  |  id: 1@g.us`
+    : `Chat: Alpha - Bank (group), 1 messages\n[${indiaTime(1)}] 919876543210: Alpha has got the money`;
+  return new Response(JSON.stringify({ result: { content: [{ type: 'text', text }] } }));
+}
 const aiRequests = [];
 const localRequests = [];
 function fakeLocalAi(body, reply) {
   if (JSON.parse(body.messages[1].content).email) { // the search for refusals, in the background
     return reply(200, { choices: [{ finish_reason: 'stop', message: { content: '{"verdict":"open","quote":""}' } }] });
   }
+  if (JSON.parse(body.messages[1].content).pending) { // the check on WhatsApp
+    const { messages } = JSON.parse(body.messages[1].content);
+    whatsappQuestions.push(messages);
+    const content = JSON.stringify({ quote: messages.at(-1).text, reason: 'Said so', verdict: 'settled' });
+    return reply(200, { choices: [{ finish_reason: 'stop', message: { content } }] });
+  }
   localRequests.push(body);
   const { ref } = JSON.parse(body.messages[1].content).activeProposals.nearest[0];
   const content = JSON.stringify({ headline: 'Local answer.', insights: [], actions: [{ ref, reason: 'Late', nextStep: 'Call' }] });
   return reply(200, { choices: [{ finish_reason: 'stop', message: { content } }] });
 }
-function fakeAi(body, headers, reply) {
+let holdAi = null; // while set, the AI answers only after this promise
+async function fakeAi(body, headers, reply, signal) {
   assert.equal(headers.Authorization, 'Bearer ai-key');
   aiRequests.push(body);
+  if (holdAi) {
+    await Promise.race([holdAi, new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
+  }
   const input = JSON.parse(body.input);
   if (input.person) {
     const emails = [...input.emails.map(({ ref, subject }) => ({ ref, wants: `About ${subject}`, reply: 'Call' })), { ref: 'E99', wants: 'x', reply: 'x' }];
@@ -165,8 +185,7 @@ function fakeAi(body, headers, reply) {
 }
 
 let server; let base; let ctx;
-before(async () => {
-  ctx = createApp({
+const config = {
     appUrl: 'http://app.test', secureCookies: false, secret: 'x'.repeat(40),
     db: {
       host: env.TEST_DB_HOST ?? '127.0.0.1', port: Number(env.TEST_DB_PORT ?? 3306),
@@ -175,8 +194,10 @@ before(async () => {
     google: { clientId: 'id', clientSecret: 'secret', redirectUri: 'http://api.test/cb' },
     crm: { url: 'http://crm.test/key' },
     ai: { key: 'ai-key', model: 'test-model', local: { url: 'http://ollama.test/v1', key: 'ollama', model: 'x/qwen:1', contextTokens: 4096 } },
-  }, { fetch: fakeGoogle });
-  for (const t of ['tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
+};
+before(async () => {
+  ctx = createApp(config, { fetch: fakeGoogle });
+  for (const t of ['tm_chore_comments', 'tm_chore_completions', 'tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
     await ctx.db.query(`DROP TABLE IF EXISTS ${t}`);
   }
   await ctx.db.migrate();
@@ -190,10 +211,10 @@ after(async () => {
   await ctx.db.close();
 });
 
-function client() {
+function client(address = () => base) {
   const jar = new Map();
   return async (method, path, body) => {
-    const res = await fetch(base + path, {
+    const res = await fetch(address() + path, {
       method,
       redirect: 'manual',
       headers: {
@@ -210,6 +231,16 @@ function client() {
     let json; try { json = JSON.parse(text); } catch { /* empty or redirect */ }
     return { status: res.status, body: json, location: res.headers.get('location') };
   };
+}
+
+/** Waits until a summary is finished and returns it. */
+async function written(call, path) {
+  for (let i = 0; i < 200; i += 1) {
+    const { body } = await call('GET', path);
+    if (!body.job) return body.summary;
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+  throw new Error('The summary was not finished.');
 }
 
 const admin = client(); const asha = client(); const ben = client(); const anon = client();
@@ -627,26 +658,132 @@ test('chores join tasks, CRM and mail; only admins see other people', async () =
   await admin('POST', '/google/disconnect/gmail');
 });
 
+test('chores can be commented on and completed, by those who see them', async () => {
+  const diya = async () => (await admin('GET', '/chores')).body.people.find((p) => p.name === 'Diya Shah');
+  const [deal] = (await diya()).crm.late;
+  const item = `/chores/items/${deal.ref}`;
+  assert.equal(deal.ref, 'deal-1');
+  assert.equal((await ben('POST', `${item}/comments`, { body: 'x' })).status, 404, 'not his');
+  assert.equal((await ben('PUT', `${item}/completed`, { completed: true, due: deal.due })).status, 404);
+  assert.equal((await admin('POST', `${item}/comments`, { body: ' ' })).status, 400);
+  assert.equal((await admin('POST', `${item}/comments`, { body: 'Called them' })).status, 201);
+  assert.equal((await admin('PUT', `${item}/completed`, { completed: true, due: '2020-01-01' })).status, 404, 'another follow-up');
+  assert.equal((await admin('PUT', `${item}/completed`, { completed: true })).status, 400);
+  assert.equal((await admin('PUT', `${item}/completed`, { completed: true, due: deal.due })).status, 204);
+  let now = await diya();
+  assert.deepEqual(now.crm.late.map((i) => i.daysLate), [9, 14]);
+  assert.deepEqual(now.done.map((i) => [i.ref, i.company, i.due, i.comments[0].body]), [['deal-1', 'Alpha Finance', deal.due, 'Called them']]);
+  assert.equal((await admin('PUT', `${item}/completed`, { completed: false, due: deal.due })).status, 204);
+  now = await diya();
+  assert.equal(now.crm.late.length, 3);
+  assert.equal(now.done.length, 0);
+  assert.equal(now.crm.late[0].comments[0].body, 'Called them');
+
+  const own = async () => (await ben('GET', '/chores')).body.people[0];
+  const { body: task } = await admin('POST', '/tasks', { title: 'Late one', dueAt: new Date(Date.now() - 3_600_000).toISOString(), assignedTo: (await own()).user.id });
+  const isIt = (i) => i.id === task.id;
+  assert.ok([...(await own()).tasks.late, ...(await own()).tasks.today].find(isIt).canComplete);
+  assert.equal((await admin('PUT', `/chores/items/task-${task.id}/completed`, { completed: true })).status, 403, 'only the receiver');
+  assert.equal((await ben('POST', `/chores/items/task-${task.id}/comments`, { body: 'Done soon' })).status, 201);
+  assert.equal((await ben('PUT', `/chores/items/task-${task.id}/completed`, { completed: true })).status, 204);
+  assert.equal((await own()).done.find(isIt).comments[0].author.name, 'Ben');
+  assert.ok(!(await own()).tasks.late.some(isIt));
+  assert.equal((await ben('PUT', `/chores/items/task-${task.id}/completed`, { completed: false })).status, 204);
+  assert.ok((await own()).tasks.late.some(isIt));
+  assert.equal((await admin('DELETE', `/tasks/${task.id}`)).status, 204);
+});
+
 test('the chores summary covers only people the reader may see, and lists each unanswered mail', async () => {
   const path = '/chores/summary';
+  const write = async (call, query = '', body) => {
+    assert.equal((await call('POST', path + query, body)).status, 202);
+    return written(call, path + query);
+  };
   assert.equal((await ben('GET', path)).body.summary, null);
-  assert.equal((await ben('POST', `${path}?person=user-1`)).body.pending, 'Ben open', 'always their own');
+  assert.equal((await write(ben, '?person=user-1')).pending, 'Ben open', 'always their own');
   assert.equal((await ben('GET', path)).body.summary.headline, 'Summary.');
   assert.equal((await ben('GET', path)).body.models.length, 2);
   assert.equal((await ben('POST', path, { model: 'nope' })).status, 400);
-  assert.equal((await ben('POST', path, { model: 'openai' })).body.model.id, 'openai', 'everyone may choose');
+  assert.equal((await write(ben, '', { model: 'openai' })).model.id, 'openai', 'everyone may choose');
   assert.equal((await admin('POST', path)).status, 400, 'an admin chooses a person');
 
   const state = new URL((await admin('GET', '/google/connect/gmail')).location).searchParams.get('state');
   await admin('GET', `/google/callback?state=${state}&code=${ME}`);
   const { people } = (await admin('GET', '/chores')).body;
   const nobody = people.find((p) => p.key === 'none');
-  const { body } = await admin('POST', `${path}?person=none`);
+  const body = await write(admin, '?person=none');
   assert.ok(body.emails.length >= 2);
   assert.deepEqual(body.emails.map((m) => m.id), nobody.emails.missed.map((m) => m.id), 'none is missing or made up');
   assert.ok(body.emails.every((m) => m.link.startsWith('https://mail.google.com/') && m.wants === `About ${m.subject}`));
   assert.equal((await ben('GET', path)).body.summary.pending, 'Ben open', 'summaries are not shared');
   await admin('POST', '/google/disconnect/gmail');
+  aiRequests.length = 0;
+});
+
+test('summaries are written one at a time; the others queue and can be stopped', async () => {
+  const path = '/chores/summary';
+  const jobOf = async (call) => (await call('GET', path)).body.job;
+  const { body: old } = await ben('GET', path);
+  const forDiya = `${path}?person=${(await admin('GET', '/chores')).body.people.find((p) => p.name === 'Diya Shah').key}`;
+  let release;
+  holdAi = new Promise((resolve) => { release = resolve; });
+  aiRequests.length = 0;
+  for (const [call, address] of [[ben, path], [asha, path], [admin, forDiya]]) assert.equal((await call('POST', address)).status, 202);
+  assert.equal((await ben('POST', path)).status, 202, 'a second click changes nothing');
+  assert.equal(aiRequests.length, 1, 'only one reaches the AI');
+  assert.deepEqual([await jobOf(ben), await jobOf(asha), (await admin('GET', forDiya)).body.job], [{ ahead: null }, { ahead: 1 }, { ahead: 2 }]);
+
+  assert.equal((await asha('DELETE', path)).status, 204); // leaves the queue
+  assert.equal(await jobOf(asha), null);
+  assert.deepEqual((await admin('GET', forDiya)).body.job, { ahead: 1 });
+  await ben('DELETE', path); // stops the running one, so the next starts
+  const stopped = (await ben('GET', path)).body;
+  assert.deepEqual([stopped.job, stopped.failure, stopped.summary], [null, null, old.summary]);
+  for (let i = 0; i < 100 && aiRequests.length < 2; i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.deepEqual((await admin('GET', forDiya)).body.job, { ahead: null });
+  release();
+  holdAi = null;
+  assert.equal((await written(admin, forDiya)).pending, 'Diya Shah open');
+  assert.equal(aiRequests.length, 2, 'the one that left the queue was never sent');
+  assert.equal((await asha('GET', path)).body.summary, null);
+  aiRequests.length = 0;
+});
+
+test('what WhatsApp settles leaves the pending work, until someone puts it back', async (t) => {
+  const second = createApp({ ...config, whatsapp: { url: 'http://whatsapp.test/key' } }, { fetch: fakeGoogle });
+  const listening = second.app.listen(0);
+  t.after(async () => { listening.close(); await second.calendarService.sync(); await second.db.close(); });
+  const address = () => `http://127.0.0.1:${listening.address().port}/api`;
+  const [boss, worker] = [client(address), client(address)];
+  await boss('POST', '/auth/login', { login: (await admin('GET', '/auth/me')).body.user.email, password });
+  await worker('POST', '/auth/login', { login: (await ben('GET', '/auth/me')).body.user.email, password });
+  const diya = async () => (await boss('GET', '/chores')).body.people.find((p) => p.name === 'Diya Shah');
+  const before = await diya();
+  assert.deepEqual([before.crm.late.length, before.settled], [3, []]);
+  const path = `/chores/summary?person=${before.key}`;
+  const write = async () => {
+    assert.equal((await boss('POST', path, { model: 'openai' })).status, 202);
+    return written(boss, path);
+  };
+
+  aiRequests.length = 0;
+  const summary = await write();
+  assert.deepEqual(summary.whatsapp, { state: 'ok', matched: 1, settled: 1 });
+  assert.equal(whatsappQuestions.length, 1, 'only the entry with messages is asked about');
+  assert.ok(!JSON.stringify(aiRequests).includes('got the money'), 'WhatsApp does not go to OpenAI');
+  assert.equal(JSON.parse(aiRequests[0].input).counts.crmFollowUpsLate, 2, 'the summary is about the rest');
+  const after = await diya();
+  assert.deepEqual(after.crm.late.map((i) => i.daysLate), [9, 14]);
+  const [{ key, ref, company, settled }] = after.settled;
+  assert.deepEqual([ref, company, settled.quote, settled.chat], ['deal-1', 'Alpha Finance', 'Alpha has got the money', 'Alpha - Bank']);
+
+  assert.equal((await worker('POST', '/chores/keep-pending', { key })).status, 404, 'not his');
+  assert.equal((await boss('POST', '/chores/keep-pending', { key })).status, 204);
+  assert.equal((await diya()).crm.late.length, 3);
+  await write();
+  assert.equal((await diya()).crm.late.length, 3, 'it stays pending');
+  whatsappDown = true;
+  assert.equal((await write()).whatsapp.state, 'error', 'the summary is written all the same');
   aiRequests.length = 0;
 });
 
@@ -867,7 +1004,10 @@ test('the summary names the coming meetings from the calendar of whoever asks', 
       const state = new URL((await call('GET', '/google/connect/calendar')).location).searchParams.get('state');
       await call('GET', `/google/callback?state=${state}&code=${account}`);
     }
-    return { id, call, titles: async () => (await call('POST', '/chores/summary')).body.meetings };
+    return { id, call, titles: async () => {
+      await call('POST', '/chores/summary');
+      return (await written(call, '/chores/summary')).meetings;
+    } };
   };
   const day = 86_400_000;
   const one = await person('Meeta', 'team.cal@gmail.com');
