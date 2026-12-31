@@ -11,8 +11,11 @@ export function createSessionCookie({ secure }) {
   };
 }
 
+/** The phone app sends its token in a header, because it has no cookies. */
+export const bearerOf = (req) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+
 export const requireLogin = (authService) => async (req, res, next) => {
-  req.user = await authService.authenticate(req.cookies[COOKIE]);
+  req.user = await authService.authenticate(bearerOf(req) ?? req.cookies[COOKIE]);
   next();
 };
 

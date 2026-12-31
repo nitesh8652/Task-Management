@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { requireAdmin, requireLogin } from './middleware/auth.js';
 import { notFound } from '../business/errors.js';
 
-export function createRoutes({ auth, users, tasks, notes, calendar, followups, chores, authService }) {
+export function createRoutes({ auth, users, tasks, notes, calendar, followups, chores, push, authService }) {
   const router = Router();
   const passwordLimit = rateLimit({
     windowMs: 15 * 60_000,
@@ -21,12 +21,16 @@ export function createRoutes({ auth, users, tasks, notes, calendar, followups, c
   router.get('/auth/status', auth.status);
   router.post('/auth/setup', passwordLimit, auth.setup);
   router.post('/auth/login', passwordLimit, auth.login);
+  router.post('/auth/mobile/login', passwordLimit, auth.mobileLogin);
   router.post('/auth/logout', auth.logout);
 
   router.use(requireLogin(authService)); // everything below needs a login
 
   router.get('/auth/me', auth.me);
   router.post('/auth/password', passwordLimit, auth.changePassword);
+
+  router.post('/push/devices', push.register);
+  router.delete('/push/devices', push.unregister);
 
   router.get('/users', users.list);
   router.post('/users', requireAdmin, users.create);

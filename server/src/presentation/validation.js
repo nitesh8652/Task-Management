@@ -85,5 +85,6 @@ export const schemas = {
   analysis: z.object({ model: z.string().max(40).optional() }),
   googleTarget: z.enum(['both', 'calendar', 'gmail']),
   googleService: z.enum(['calendar', 'gmail']),
+  pushDevice: z.object({ token: z.string().max(200).regex(/^Expo(nent)?PushToken\[[^\]\s]+\]$/, 'This is not a notification address.') }),
   markRead: z.object({ upToId: id }),
 };

@@ -1,5 +1,6 @@
 import { LogIn, UserPlus } from 'lucide-react';
 import { useState } from 'react';
+import { InstallApp } from '../components/InstallApp.jsx';
 import { ThemeSwitch } from '../components/ThemeSwitch.jsx';
 import { Button, ErrorMessage, Field } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -45,6 +46,7 @@ export default function LoginPage({ needsSetup }) {
             {needsSetup ? 'Create admin account' : 'Log in'}
           </Button>
         </form>
+        <div className="mt-3"><InstallApp /></div>
       </div>
     </main>
   );

@@ -48,7 +48,7 @@ export default function TasksPage({ mine = false }) {
   return (
     <>
       <PageHeader title={mine ? 'My tasks' : 'All tasks'}>
-        <Button icon={Plus} onClick={() => open('form')()}>New task</Button>
+        {mine && <Button icon={Plus} onClick={() => open('form')()}>New task</Button>}
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -74,7 +74,7 @@ export default function TasksPage({ mine = false }) {
         <Empty icon={ClipboardList}
           title={filtered ? 'No tasks match' : mine ? 'Nothing for you right now' : 'No tasks yet'}>
           {filtered ? 'Try another filter or search.'
-            : mine ? 'Tasks that someone gives you appear here.' : 'Create the first one with “New task”.'}
+            : mine ? 'Tasks that someone gives you appear here.' : 'Create the first one with “New task” under My tasks.'}
         </Empty>
       )}
       {data?.items.length > 0 && (

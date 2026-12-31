@@ -113,3 +113,14 @@ CREATE TABLE IF NOT EXISTS tm_chore_completions (
   INDEX idx_chore_completions_date (completed_at),
   FOREIGN KEY (completed_by) REFERENCES tm_users(id)
 );
+
+-- Phones that get notifications. token_version is that of the person when the phone registered, so a changed
+-- password or a deleted account ends the notifications together with the login.
+CREATE TABLE IF NOT EXISTS tm_push_devices (
+  token VARCHAR(200) PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  token_version INT UNSIGNED NOT NULL,
+  seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_push_devices_user (user_id),
+  FOREIGN KEY (user_id) REFERENCES tm_users(id)
+);

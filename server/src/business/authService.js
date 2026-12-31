@@ -4,17 +4,18 @@ import { badRequest, forbidden, unauthorized } from './errors.js';
 import { toLogin } from './userService.js';
 
 export const SESSION_DAYS = 7;
+export const MOBILE_SESSION_DAYS = 30;
 // Compared against when the login is unknown, so response time doesn't reveal who has an account.
 const DUMMY_HASH = bcrypt.hashSync('unused', 12);
 
 export function createAuthService({ db, users, userService, secret }) {
   const publicUser = ({ passwordHash, tokenVersion, ...user }) => user;
-  const sign = (user) =>
-    jwt.sign({ sub: String(user.id), v: user.tokenVersion }, secret, { expiresIn: `${SESSION_DAYS}d` });
+  const sign = (user, days = SESSION_DAYS) =>
+    jwt.sign({ sub: String(user.id), v: user.tokenVersion }, secret, { expiresIn: `${days}d` });
 
-  async function session(id) {
+  async function session(id, days) {
     const user = await users.findCredentials({ id });
-    return { user: publicUser(user), token: sign(user) };
+    return { user: publicUser(user), token: sign(user, days) };
   }
 
   return {
@@ -30,11 +31,11 @@ export function createAuthService({ db, users, userService, secret }) {
     },
 
     /** `login` is the person's email or, if they have none, their name. */
-    async login({ login, password }) {
+    async login({ login, password }, days) {
       const user = await users.findCredentials({ login: toLogin(login) });
       const matches = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
       if (!user || !matches || !user.active) throw unauthorized('Wrong email, name or password.');
-      return { user: publicUser(user), token: sign(user) };
+      return { user: publicUser(user), token: sign(user, days) };
     },
 
     async authenticate(token) {
@@ -49,13 +50,13 @@ export function createAuthService({ db, users, userService, secret }) {
       return publicUser(user);
     },
 
-    async changePassword(userId, { currentPassword, newPassword }) {
+    async changePassword(userId, { currentPassword, newPassword }, days) {
       const user = await users.findCredentials({ id: userId });
       if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
         throw badRequest('Your current password is wrong.');
       }
       await users.updatePassword(userId, await bcrypt.hash(newPassword, 12));
-      return session(userId);
+      return session(userId, days);
     },
   };
 }

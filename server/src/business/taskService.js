@@ -3,7 +3,7 @@ import { badRequest, forbidden, notFound } from './errors.js';
 
 const PAGE_SIZE = 20;
 
-export function createTaskService({ db, tasks, taskNotes, users, calendarService }) {
+export function createTaskService({ db, tasks, taskNotes, users, calendarService, pushService }) {
   const isAssignee = (actor, task) => task.assignee.id === actor.id;
   const canManage = (actor, task) => task.creator.id === actor.id || actor.role === 'admin';
 
@@ -40,6 +40,9 @@ export function createTaskService({ db, tasks, taskNotes, users, calendarService
     return result;
   }
 
+  /** Nobody needs a notification about what they did themselves. */
+  const notify = (actor, userId, kind) => { if (userId !== actor.id) pushService.notify(userId, kind); };
+
   return {
     async list(actor, { scope, status, search, page }) {
       const filter = { search, status, ...inScope(actor, scope) };
@@ -70,11 +73,12 @@ export function createTaskService({ db, tasks, taskNotes, users, calendarService
         await calendarService.enqueue(taskId, tx);
         return taskId;
       });
+      notify(actor, input.assignedTo, 'task');
       return view(actor, await load(id));
     },
 
     async update(actor, id, input) {
-      await change(async (tx) => {
+      const reassigned = await change(async (tx) => {
         const task = await load(id, tx);
         if (!canManage(actor, task)) throw forbidden('Only the person who gave this task or an admin can edit it.');
         await tasks.update(id, input, tx);
@@ -83,7 +87,9 @@ export function createTaskService({ db, tasks, taskNotes, users, calendarService
           await tasks.reassign(id, input.assignedTo, tx);
         }
         await calendarService.enqueue(id, tx);
+        return input.assignedTo !== task.assignee.id;
       });
+      if (reassigned) notify(actor, input.assignedTo, 'task');
       return view(actor, await load(id));
     },
 
@@ -114,6 +120,7 @@ export function createTaskService({ db, tasks, taskNotes, users, calendarService
         throw badRequest('You gave yourself this task, so there is nobody to send a note to.');
       }
       await taskNotes.create({ taskId: id, senderId: actor.id, recipientId: task.creator.id, body });
+      notify(actor, task.creator.id, 'note');
     },
 
     async listNotes(actor, id) {

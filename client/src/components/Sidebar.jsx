@@ -5,6 +5,7 @@ import { colorOf } from '../lib/colors.js';
 import { useSession } from '../lib/session.js';
 import { Avatar } from './Avatar.jsx';
 import { ChangePassword } from './ChangePassword.jsx';
+import { InstallApp } from './InstallApp.jsx';
 import { NameTag } from './NameTag.jsx';
 import { ThemeSwitch } from './ThemeSwitch.jsx';
 import { IconButton } from './ui.jsx';
@@ -121,6 +122,7 @@ function SidebarContent({ unread, onNavigate }) {
         )}
       </nav>
       <div className="space-y-3 p-3">
+        <InstallApp />
         <ThemeSwitch />
         <UserMenu />
       </div>

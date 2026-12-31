@@ -25,6 +25,7 @@ async function fakeGoogle(url, { method = 'GET', body, headers, signal } = {}) {
   if (hostname === 'crm.test') return fakeCrm(JSON.parse(body));
   if (hostname === 'whatsapp.test') return fakeWhatsapp(JSON.parse(body));
   if (hostname === 'ollama.test') return fakeLocalAi(JSON.parse(body), reply);
+  if (hostname === 'exp.host') return fakeExpo(JSON.parse(body), reply);
   if (hostname === 'api.openai.com') return fakeAi(JSON.parse(body), headers, reply, signal);
   if (hostname === 'oauth2.googleapis.com') {
     const email = body.get('code') ?? body.get('refresh_token').slice(3);
@@ -146,6 +147,14 @@ function fakeWhatsapp({ params: { name } }) {
     : `Chat: Alpha - Bank (group), 1 messages\n[${indiaTime(1)}] 919876543210: Alpha has got the money`;
   return new Response(JSON.stringify({ result: { content: [{ type: 'text', text }] } }));
 }
+const pushes = [];
+let pushDown = false;
+function fakeExpo(messages, reply) {
+  if (pushDown) return reply(503);
+  pushes.push(...messages);
+  return reply(200, { data: messages.map(({ to }) => (to.includes('gone')
+    ? { status: 'error', details: { error: 'DeviceNotRegistered' } } : { status: 'ok', id: 'x' })) });
+}
 const aiRequests = [];
 const localRequests = [];
 function fakeLocalAi(body, reply) {
@@ -197,7 +206,7 @@ const config = {
 };
 before(async () => {
   ctx = createApp(config, { fetch: fakeGoogle });
-  for (const t of ['tm_chore_comments', 'tm_chore_completions', 'tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
+  for (const t of ['tm_push_devices', 'tm_chore_comments', 'tm_chore_completions', 'tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
     await ctx.db.query(`DROP TABLE IF EXISTS ${t}`);
   }
   await ctx.db.migrate();
@@ -1029,4 +1038,120 @@ test('the summary names the coming meetings from the calendar of whoever asks', 
   assert.deepEqual((await two.titles()).items.map((m) => m.title), ['Call with Big Bank'], 'a shared account shows them too');
   assert.equal((await none.titles()).state, 'not_connected');
   for (const { id } of [one, two, none]) await admin('DELETE', `/users/${id}`);
+});
+
+/** A phone: no cookies, the token goes in a header. */
+function phone() {
+  let token;
+  const call = async (method, path, body) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body && { 'content-type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    });
+    return { status: res.status, cookies: res.headers.getSetCookie(), body: await res.json().catch(() => null) };
+  };
+  call.use = (next) => { token = next; };
+  return call;
+}
+const until = async (check) => {
+  for (let i = 0; i < 200 && !(await check()); i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.ok(await check());
+};
+/** Long enough for a notification that should not come. */
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 150); });
+
+test('the phone app logs in with a token and gets notifications', async () => {
+  const pw = 'phone-pass-1';
+  const people = {};
+  for (const name of ['Giver', 'Doer', 'Third']) {
+    people[name] = (await admin('POST', '/users', { name, email: `${name}@phone.in`, password: pw })).body.id;
+  }
+  const login = async (call, name, secret = pw) => {
+    const res = await call('POST', '/auth/mobile/login', { login: `${name}@phone.in`, password: secret });
+    call.use(res.body.token);
+    return res;
+  };
+  const giver = phone(); const doer = phone(); const third = phone();
+  assert.equal((await login(phone(), 'Giver', 'wrong')).status, 401);
+  assert.equal((await giver('GET', '/tasks')).status, 401);
+  const started = await login(giver, 'Giver');
+  assert.equal(started.status, 200);
+  assert.deepEqual(started.cookies, []);
+  await login(doer, 'Doer'); await login(third, 'Third');
+  assert.equal((await giver('GET', '/auth/me')).body.user.name, 'Giver');
+  const forged = phone(); forged.use('nonsense');
+  assert.equal((await forged('GET', '/tasks')).status, 401);
+
+  // The website still gets a cookie, and never a token that scripts could read.
+  const web = await phone()('POST', '/auth/login', { login: 'giver@phone.in', password: pw });
+  assert.equal(web.body.token, undefined);
+  assert.match(web.cookies[0], /^session=.*HttpOnly/);
+
+  const [doerPhone, goneDoer, giverPhone] = ['doer', 'gone-doer', 'giver'].map((n) => `ExponentPushToken[${n}]`);
+  assert.equal((await phone()('POST', '/push/devices', { token: doerPhone })).status, 401);
+  assert.equal((await doer('POST', '/push/devices', { token: 'https://x.in' })).status, 400);
+  assert.equal((await doer('POST', '/push/devices', { token: doerPhone })).status, 204);
+  assert.equal((await doer('POST', '/push/devices', { token: doerPhone })).status, 204, 'may be repeated');
+  await doer('POST', '/push/devices', { token: goneDoer });
+  await giver('POST', '/push/devices', { token: giverPhone });
+
+  const input = { title: 'Secret title', description: '', dueAt: due, assignedTo: people.Doer };
+  const { status, body: task } = await giver('POST', '/tasks', input);
+  assert.equal(status, 201);
+  await until(() => pushes.length === 2);
+  assert.deepEqual(pushes.map((p) => p.to).sort(), [doerPhone, goneDoer].sort());
+  assert.ok(!JSON.stringify(pushes).includes('Secret title'), 'titles do not go to Expo');
+  const count = async () => (await ctx.db.query('SELECT COUNT(*) AS n FROM tm_push_devices WHERE token = ?', [goneDoer]))[0].n;
+  await until(async () => (await count()) === 0);
+
+  assert.equal((await third('PATCH', `/tasks/${task.id}/status`, { status: 'completed' })).status, 403);
+  assert.equal((await doer('PATCH', `/tasks/${task.id}/status`, { status: 'completed' })).body.status, 'completed');
+  await doer('POST', `/tasks/${task.id}/notes`, { body: 'Done' });
+  await until(() => pushes.length === 3);
+  assert.equal(pushes[2].to, giverPhone);
+  assert.equal(pushes[2].data.path, '/inbox');
+
+  // No notification for an edit or for your own task; one for a hand-over.
+  await giver('PUT', `/tasks/${task.id}`, { ...input, title: 'Edited' });
+  await giver('POST', '/tasks', { ...input, assignedTo: people.Giver });
+  await settle();
+  assert.equal(pushes.length, 3);
+  await giver('PUT', `/tasks/${task.id}`, { ...input, assignedTo: people.Third });
+  await giver('PUT', `/tasks/${task.id}`, input);
+  await until(() => pushes.length === 4);
+  assert.equal(pushes[3].to, doerPhone);
+
+  pushDown = true;
+  const { error } = console;
+  const logged = []; console.error = (text) => logged.push(text);
+  assert.equal((await giver('POST', '/tasks', input)).status, 201);
+  await until(() => logged.length === 1);
+  console.error = error;
+  pushDown = false;
+
+  // A new password ends other logins and their notifications; the phone gets a new token.
+  const old = phone(); await login(old, 'Doer');
+  const changed = await doer('POST', '/auth/password', { currentPassword: pw, newPassword: 'phone-pass-2' });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(changed.cookies, []);
+  assert.equal((await old('GET', '/tasks')).status, 401);
+  doer.use(changed.body.token);
+  assert.equal((await doer('GET', '/tasks')).status, 200);
+  await giver('POST', '/tasks', input);
+  await settle();
+  assert.equal(pushes.length, 4);
+
+  // Whoever logs in on a phone gets its notifications; logging out ends them.
+  await third('POST', '/push/devices', { token: doerPhone });
+  await doer('DELETE', '/push/devices', { token: doerPhone });
+  await giver('POST', '/tasks', { ...input, assignedTo: people.Third });
+  await until(() => pushes.length === 5);
+  assert.equal((await third('DELETE', '/push/devices', { token: doerPhone })).status, 204);
+  await giver('POST', '/tasks', { ...input, assignedTo: people.Third });
+  await settle();
+  assert.equal(pushes.length, 5);
+
+  await admin('PATCH', `/users/${people.Third}`, { active: false });
+  assert.equal((await third('GET', '/tasks')).status, 401);
 });

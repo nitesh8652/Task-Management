@@ -15,6 +15,8 @@ import { createGmailClient } from './data/gmailClient.js';
 import { createGmailRepository } from './data/gmailRepository.js';
 import { createChoreRepository } from './data/choreRepository.js';
 import { createWhatsappRepository } from './data/whatsappRepository.js';
+import { createPushClient } from './data/pushClient.js';
+import { createPushRepository } from './data/pushRepository.js';
 import { createCrmRepository } from './data/crmRepository.js';
 import { createAiModels } from './data/aiClient.js';
 import { createAiQueue } from './data/aiQueue.js';
@@ -22,6 +24,7 @@ import { createTokenCipher } from './business/tokenCipher.js';
 import { createAuthService } from './business/authService.js';
 import { createUserService } from './business/userService.js';
 import { createTaskService } from './business/taskService.js';
+import { createPushService } from './business/pushService.js';
 import { createNoteService } from './business/noteService.js';
 import { createCalendarService } from './business/calendarService.js';
 import { createGoogleConnectionService } from './business/googleConnectionService.js';
@@ -42,6 +45,7 @@ import { createNoteController } from './presentation/controllers/noteController.
 import { createCalendarController } from './presentation/controllers/calendarController.js';
 import { createFollowupController } from './presentation/controllers/followupController.js';
 import { createChoresController } from './presentation/controllers/choresController.js';
+import { createPushController } from './presentation/controllers/pushController.js';
 import { createRoutes } from './presentation/routes.js';
 
 const clientDist = fileURLToPath(new URL('../../client/dist', import.meta.url));
@@ -69,7 +73,8 @@ export function createApp(config, { fetch } = {}) {
   const cipher = createTokenCipher(config.secret);
   const calendarService = createCalendarService({ db, calendar, tasks, google, cipher });
   const eventService = createEventService({ calendar, users, google, calendarService });
-  const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService });
+  const pushService = createPushService({ devices: createPushRepository(db), client: createPushClient(fetch) });
+  const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService, pushService });
   const crmService = createCrmService({ crm });
   const gmailService = createGmailService({
     gmail, client: createGmailClient(googleAuth), users, crmService, cipher,
@@ -112,6 +117,7 @@ export function createApp(config, { fetch } = {}) {
     }),
     followups: createFollowupController({ crmService, gmailService, analysisService }),
     chores: createChoresController({ choresService, choresSummaryService }),
+    push: createPushController({ pushService }),
   }));
   if (existsSync(clientDist)) {
     app.use(express.static(clientDist));

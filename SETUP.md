@@ -35,6 +35,11 @@ On another computer, copy `.env.example` to `.env` and fill it in first.
 To run the built version instead: set `APP_URL=http://localhost:4000` in `.env`, then
 `npm run build` and `npm start`, and open http://localhost:4000.
 
+**Install it from the browser.** **Install app**, in the menu and on the login page, puts the website on the computer or phone
+as an app with its own icon and window. Chrome and Edge open their install dialog; other browsers show how to do it. Browsers
+allow it only on `https://` or `localhost`. The app needs the server, so it does not work offline, and it is always the
+current version. The Android app in section 5 is separate.
+
 ## 3. Google Calendar (optional)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Calendar API**.
@@ -116,6 +121,51 @@ Ollama silently drops text beyond its context length, so the app sends only the 
 The analysis runs only when someone
 presses the button, at most 20 times an hour. It sends follow-ups with their comments and, if Gmail is connected, the
 names, subjects and previews of waiting mail to the chosen model. The last result is kept until the server restarts.
+
+## 5. Android app (optional)
+
+`mobile/` is an app for Android phones (React Native, Expo). It uses the same server, accounts and rules as the website and has
+**My tasks**, **All tasks**, **Chores**, **Inbox** and **My notes**. Everything else, and connecting Google, is on the website.
+
+A phone stays logged in for 30 days. A new password or a deactivated account logs it out at once.
+
+**Address of the server.** The app needs one that phones can reach, with `https://`; `localhost` does not work. Copy
+`mobile/.env.example` to `mobile/.env` and put it in `EXPO_PUBLIC_SERVER_URL`. It is built into the app, so a new address needs a
+new build. Use the same address for `APP_URL` and, if Google is connected, `GOOGLE_REDIRECT_URI` (section 3).
+
+**Build the APK.** Needs Android Studio. Android's build tools have trouble with the space in this folder's name and with long
+paths, so build from a git clone with a short path, for example `C:\dev\tm`. Commit first; copy `mobile/.env` there too.
+The paths are still too long for the `ninja` in the Android SDK, so get a newer one with Python (once). Windows must allow long
+paths (`LongPathsEnabled`), which it already does on the computer this was built on.
+
+```powershell
+$env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'; $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+pip install --target C:\dev\ninja ninja
+$env:NINJA_PATH='C:\dev\ninja\bin\ninja.exe'
+cd C:\dev\tm\mobile
+npm ci
+npx expo prebuild --platform android --clean
+cd android
+.\gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+`arm64-v8a` is what practically all phones of recent years use. The app is then
+`mobile\android\app\build\outputs\apk\release\app-release.apk`. It is signed with a public test key: fine for
+trying it out, not for giving it to the team. For that, make your own key and keep a copy of it, because
+phones accept updates only with the same key. Expo's cloud build (`npx eas-cli@latest build -p android`) makes and keeps one for you,
+but uploads the source code to Expo.
+
+**Notifications.** Without this the app works, but phones are not told about new tasks and notes.
+
+1. Create a free account on [expo.dev](https://expo.dev). In `mobile/` run `npx eas-cli@latest init`, which adds the project's id to `app.json`.
+2. In the [Firebase Console](https://console.firebase.google.com), create a project and add an Android app with the package name
+   `com.expressrupya.tasks`. Save its `google-services.json` in `mobile/` and add
+   `"googleServicesFile": "./google-services.json"` under `android` in `app.json`.
+3. In Firebase, under **Project settings > Service accounts**, generate a private key. Upload it on expo.dev under the project's
+   **Credentials**, for Android, as *FCM V1 service account key*. This file is secret: do not keep it in this folder.
+4. Build the app again.
+
+Notifications pass through Expo and Google, so they only say that there is a new task or note, never its title or a name.
 
 ## Chores
 
