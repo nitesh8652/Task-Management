@@ -18,6 +18,7 @@ import { createWhatsappRepository } from './data/whatsappRepository.js';
 import { createPushClient } from './data/pushClient.js';
 import { createPushRepository } from './data/pushRepository.js';
 import { createCrmRepository } from './data/crmRepository.js';
+import { createCrmMemberRepository } from './data/crmMemberRepository.js';
 import { createAiModels } from './data/aiClient.js';
 import { createAiQueue } from './data/aiQueue.js';
 import { createTokenCipher } from './business/tokenCipher.js';
@@ -32,6 +33,7 @@ import { createEventService } from './business/eventService.js';
 import { createGmailService } from './business/gmailService.js';
 import { createDeclineJudge } from './business/declineDetector.js';
 import { createCrmService } from './business/crmService.js';
+import { createPortfolioService } from './business/portfolioService.js';
 import { createAnalysisService } from './business/analysisService.js';
 import { createWhatsappService } from './business/whatsappService.js';
 import { createChoresService } from './business/choresService.js';
@@ -45,6 +47,7 @@ import { createNoteController } from './presentation/controllers/noteController.
 import { createCalendarController } from './presentation/controllers/calendarController.js';
 import { createFollowupController } from './presentation/controllers/followupController.js';
 import { createChoresController } from './presentation/controllers/choresController.js';
+import { createPortfolioController } from './presentation/controllers/portfolioController.js';
 import { createPushController } from './presentation/controllers/pushController.js';
 import { createRoutes } from './presentation/routes.js';
 
@@ -76,12 +79,13 @@ export function createApp(config, { fetch } = {}) {
   const pushService = createPushService({ devices: createPushRepository(db), client: createPushClient(fetch) });
   const taskService = createTaskService({ db, tasks, taskNotes, users, calendarService, pushService });
   const crmService = createCrmService({ crm });
+  const portfolioService = createPortfolioService({ crm, crmService });
   const gmailService = createGmailService({
     gmail, client: createGmailClient(googleAuth), users, crmService, cipher,
     judgeRefusal: createDeclineJudge(aiModels.find((model) => model.local)), // mail text stays on our own network
   });
   const userService = createUserService({ users, calendarService, gmailService });
-  const authService = createAuthService({ db, users, userService, secret: config.secret });
+  const authService = createAuthService({ db, users, userService, crmMembers: createCrmMemberRepository(db, config.crm), secret: config.secret });
   const googleConnections = createGoogleConnectionService({
     auth: googleAuth, services: { calendar: calendarService, gmail: gmailService },
   });
@@ -97,6 +101,7 @@ export function createApp(config, { fetch } = {}) {
 
   // 1. Presentation
   const app = express();
+  app.set('trust proxy', 'loopback'); // Tailscale runs on this machine and passes on the visitor's address
   app.use(helmet({
     contentSecurityPolicy: {
       // Only force https when the app is served over it.
@@ -117,6 +122,7 @@ export function createApp(config, { fetch } = {}) {
     }),
     followups: createFollowupController({ crmService, gmailService, analysisService }),
     chores: createChoresController({ choresService, choresSummaryService }),
+    portfolio: createPortfolioController({ portfolioService }),
     push: createPushController({ pushService }),
   }));
   if (existsSync(clientDist)) {

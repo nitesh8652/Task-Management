@@ -35,9 +35,11 @@ export function mergePeople(members, users) {
     if (clean(name)) people.push({ key: `crm-${people.length}`, inCrm: true, name, aliases: [], emails: [clean(email)].filter(Boolean), user: null });
   }
   const fromCrm = [...people];
-  for (const user of users) {
+  const byEmail = (user) => fromCrm.find((p) => p.emails.includes(clean(user.email)));
+  // Emails first: an account that only has a similar name must not take the place of the real one.
+  for (const user of [...users.filter(byEmail), ...users.filter((u) => !byEmail(u))]) {
     const email = clean(user.email);
-    const same = fromCrm.find((p) => p.emails.includes(email)) ?? matchName(fromCrm, user.name);
+    const same = byEmail(user) ?? matchName(fromCrm, user.name);
     const { id, name, avatarSeed, colorIndex } = user;
     const account = { id, name, avatarSeed, colorIndex };
     if (same && !same.user) Object.assign(same, { key: `user-${id}`, user: account, aliases: [clean(name)], emails: [...new Set([...same.emails, email])].filter(Boolean) });

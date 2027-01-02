@@ -103,7 +103,9 @@ async function fakeCrm({ method, params }) {
       .map(([id, daysLate]) => ({ id, company: 'Big Bank', owner: 'diya', daysLate: String(daysLate), due: '2026-11-01' }));
   }
   else if (sql.includes('FROM borrowercontactdetailes')) rows = [{ id: 1, emails: 'cfo@alpha.in; ops@alpha.in', company: 'Alpha Finance' }];
-  else if (sql.includes('FROM teammembers')) rows = [{ name: 'Diya Shah', email: 'diya@ours.com' }];
+  else if (sql.includes('FROM borrowers b')) rows = [{ id: 7, name: 'Alpha Finance', owner: 'Cara Crm' }, { id: 8, name: 'Beta', owner: 'Diya Shah' }];
+  else if (sql.includes('FROM lenders l')) rows = [{ id: 9, name: 'Big Bank', owner: 'Diya Shah' }];
+  else if (sql.includes('FROM teammembers')) rows = [{ name: 'Diya Shah', email: 'diya@ours.com' }, { name: 'Cara Crm', email: 'Cara@ours.com' }];
   const text = JSON.stringify({ row_count: rows.length, rows });
   return new Response(`event: message\ndata: ${JSON.stringify({ result: { content: [{ type: 'text', text }] } })}\n\n`);
 }
@@ -201,7 +203,7 @@ const config = {
       user: env.TEST_DB_USER, password: env.TEST_DB_PASSWORD, database: env.TEST_DB_NAME,
     },
     google: { clientId: 'id', clientSecret: 'secret', redirectUri: 'http://api.test/cb' },
-    crm: { url: 'http://crm.test/key' },
+    crm: { url: 'http://crm.test/key', database: env.TEST_DB_NAME },
     ai: { key: 'ai-key', model: 'test-model', local: { url: 'http://ollama.test/v1', key: 'ollama', model: 'x/qwen:1', contextTokens: 4096 } },
 };
 before(async () => {
@@ -209,6 +211,9 @@ before(async () => {
   for (const t of ['tm_push_devices', 'tm_chore_comments', 'tm_chore_completions', 'tm_gmail_connections', 'tm_calendar_sync', 'tm_google_connections', 'tm_personal_notes', 'tm_task_notes', 'tm_tasks', 'tm_users']) {
     await ctx.db.query(`DROP TABLE IF EXISTS ${t}`);
   }
+  await ctx.db.query('DROP TABLE IF EXISTS teammembers'); // the CRM's table
+  await ctx.db.query('CREATE TABLE teammembers (FirstName VARCHAR(45), LastName VARCHAR(45), Email_address VARCHAR(45), password VARCHAR(80))');
+  await ctx.db.query("INSERT INTO teammembers VALUES ('Cara', 'Crm', ' Cara@ours.com', 'crm-pw')");
   await ctx.db.migrate();
   await ctx.db.migrate(); // must be repeatable
   server = ctx.app.listen(0);
@@ -643,7 +648,7 @@ test('chores join tasks, CRM and mail; only admins see other people', async () =
   assert.equal(own.gmail.connected, false);
   const { body } = await admin('GET', '/chores');
   assert.equal(body.gmail.connected, false);
-  assert.ok(body.people.every((p) => p.name === 'Diya Shah' || p.key === 'none'), 'only the team in the CRM');
+  assert.ok(body.people.every((p) => ['Diya Shah', 'Cara Crm'].includes(p.name) || p.key === 'none'), 'only the team in the CRM');
   const diya = body.people.find((p) => p.name === 'Diya Shah');
   assert.deepEqual(diya.crm.late.map((i) => i.daysLate), [5, 9, 14], 'more than 2 weeks late is left out');
 
@@ -1154,4 +1159,17 @@ test('the phone app logs in with a token and gets notifications', async () => {
 
   await admin('PATCH', `/users/${people.Third}`, { active: false });
   assert.equal((await third('GET', '/tasks')).status, 401);
+});
+
+test('a CRM team member logs in with the CRM password and sees the companies they handle', async () => {
+  const cara = client();
+  assert.equal((await cara('POST', '/auth/login', { login: 'cara@ours.com', password: 'wrong' })).status, 401);
+  const { status, body } = await cara('POST', '/auth/login', { login: 'Cara@ours.com', password: 'crm-pw' });
+  assert.deepEqual([status, body.user.name, body.user.role], [200, 'Cara Crm', 'employee']);
+  const again = await client()('POST', '/auth/login', { login: 'cara@ours.com', password: 'crm-pw' });
+  assert.equal(again.body.user.id, body.user.id);
+  const { body: clients } = await cara('GET', '/clients');
+  assert.deepEqual([clients.member, clients.borrowers.map((b) => b.name), clients.lenders], ['Cara Crm', ['Alpha Finance'], []]);
+  assert.equal((await admin('GET', '/clients')).body.borrowers.length, 2);
+  assert.equal((await anon('GET', '/clients')).status, 401);
 });

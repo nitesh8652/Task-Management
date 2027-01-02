@@ -5,7 +5,7 @@ const DIRECTORY_FRESH_MS = 60 * 60_000;
 const MIN_AGE_MS = 5_000; // repeated clicks on refresh do not read the CRM again
 
 /** Keeps a loader's answer for a while. Callers at the same time share one request; failures are not kept. fresh: read again now. */
-function remember(load, maxAge) {
+export function remember(load, maxAge) {
   let saved = null;
   return ({ fresh = false } = {}) => {
     if (!saved || (!saved.loading && Date.now() - saved.at > (fresh ? MIN_AGE_MS : maxAge))) {

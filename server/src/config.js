@@ -8,11 +8,13 @@ if (existsSync(envFile)) process.loadEnvFile(envFile); // real environment varia
 
 const { env } = process;
 
-export function loadConfig() {
+/** Development (npm run dev) reads NAME_DEV, production (npm start) NAME_PROD; plain NAME is the fallback for both. */
+export function loadConfig({ dev = false } = {}) {
+  const forMode = (name) => env[`${name}_${dev ? 'DEV' : 'PROD'}`] || env[name];
   if (!env.APP_SECRET || env.APP_SECRET.length < 32) {
     throw new Error('APP_SECRET must be set in .env and be at least 32 characters long.');
   }
-  const appUrl = env.APP_URL || 'http://localhost:5173';
+  const appUrl = forMode('APP_URL') || 'http://localhost:5173';
   return {
     host: env.HOST || '127.0.0.1',
     port: Number(env.PORT || 4000),
@@ -30,9 +32,9 @@ export function loadConfig() {
     google: {
       clientId: env.GOOGLE_CLIENT_ID,
       clientSecret: env.GOOGLE_CLIENT_SECRET,
-      redirectUri: env.GOOGLE_REDIRECT_URI,
+      redirectUri: forMode('GOOGLE_REDIRECT_URI'),
     },
-    crm: { url: env.CRM_MCP_URL },
+    crm: { url: env.CRM_MCP_URL, database: env.CRM_DB_NAME ?? 'erdatabase' }, // empty: no login with CRM passwords
     whatsapp: { url: env.WHATSAPP_MCP_URL },
     ai: {
       defaultModel: env.AI_DEFAULT || 'openai',

@@ -77,7 +77,7 @@ export function createAnalysisService({ crmService, gmailService, aiModels, log 
         };
         const crmRef = withRef('crm');
         const mailRef = withRef('gmail');
-        const toInput = ({ id, kind, comment, ...item }) => ({
+        const toInput = ({ id, kind, comment, borrowerId, lenderId, ...item }) => ({
           ref: crmRef({ id, kind, comment, ...item }), ...item, comment: comment?.slice(share === 1 ? -500 : -200),
         });
         // Nearest date first: fresh delays are worth more than entries forgotten years ago.

@@ -30,10 +30,27 @@ Everyone gets their own PANTONE colour automatically, shown in **Team** and in t
 Names appear in their own colour, and tasks and events in the colour of the person who created them.
 There are 24 colours (`client/src/lib/colors.js`); after 24 people they start over.
 
+**Login with the CRM.** Team members in the CRM (table `teammembers` in `erdatabase`, on the same MySQL server) log in with their
+CRM email and password. The first login creates their account here, as employee; make someone admin under **Team**. Nothing is
+written to the CRM and its passwords are not copied, so a new password there counts here at the next login. Accounts made under
+**Team** keep their own password too. If someone already has an account with another email, set their CRM email under **Team**
+*before* they log in with it, or they get a second account. To shut someone out, deactivate them under **Team**: after only a
+delete, their CRM login would create a new account. `CRM_DB_NAME` names another database; empty turns this login off.
+
+**Clients** shows each person the borrowers and lenders whose owner in the CRM they are, with the deals that are open and have a
+follow-up date. The email of the account decides who that is. Admins see everyone's. It needs `CRM_MCP_URL` (section 4).
+
 On another computer, copy `.env.example` to `.env` and fill it in first.
 
-To run the built version instead: set `APP_URL=http://localhost:4000` in `.env`, then
-`npm run build` and `npm start`, and open http://localhost:4000.
+**Development and production.** The command decides which addresses are read from `.env`. Each computer needs only its own:
+
+| Command | Uses | Address |
+|---|---|---|
+| `npm run dev` | `APP_URL_DEV`, `GOOGLE_REDIRECT_URI_DEV` | http://localhost:5173 |
+| `npm run build`, then `npm start` | `APP_URL_PROD`, `GOOGLE_REDIRECT_URI_PROD` | the server's Tailscale address (`https://`) |
+
+Without the `_DEV` or `_PROD` line, plain `APP_URL` and `GOOGLE_REDIRECT_URI` are used. `.env` is not in git, so each
+computer needs its own. On the server, Tailscale passes `https://` on to `PORT`, so `HOST` stays `127.0.0.1`.
 
 **Install it from the browser.** **Install app**, in the menu and on the login page, puts the website on the computer or phone
 as an app with its own icon and window. Chrome and Edge open their install dialog; other browsers show how to do it. Browsers
@@ -46,7 +63,7 @@ current version. The Android app in section 5 is separate.
 2. Set up the OAuth consent screen. While it is in "Testing", add the Gmail of **everyone**
    who will connect as a test user. Google ends test connections after 7 days, so publish the app for lasting use.
 3. Create an **OAuth client ID** of type *Web application* with this redirect URI:
-   `http://localhost:4000/api/google/callback`
+   `http://localhost:4000/api/google/callback`, and for production the one in `GOOGLE_REDIRECT_URI_PROD`
 4. Put the client ID and secret in `.env` and restart.
 5. Everyone then opens **Connections** and chooses **Connect Calendar and Gmail**: one sign-in for both. Gmail needs section 4
    first. To use two accounts, or only one of them, use the buttons next to each. An expired sign-in shows there in red.
@@ -75,7 +92,7 @@ It also works the other way:
   and deleting the event does not delete the task.
 
 The `localhost` addresses only work on the computer that runs the app. Before people can connect from other
-computers, the app needs its own `https://` address: set `APP_URL` and `GOOGLE_REDIRECT_URI` to it, and add
+computers, the app needs its own `https://` address: set `APP_URL_PROD` and `GOOGLE_REDIRECT_URI_PROD` to it, and add
 the same redirect URI to the OAuth client. Google does not accept plain `http://` or an IP address there.
 
 ## 4. Follow-ups (optional)
@@ -131,7 +148,7 @@ A phone stays logged in for 30 days. A new password or a deactivated account log
 
 **Address of the server.** The app needs one that phones can reach, with `https://`; `localhost` does not work. Copy
 `mobile/.env.example` to `mobile/.env` and put it in `EXPO_PUBLIC_SERVER_URL`. It is built into the app, so a new address needs a
-new build. Use the same address for `APP_URL` and, if Google is connected, `GOOGLE_REDIRECT_URI` (section 3).
+new build. Use the same address for `APP_URL_PROD` and, if Google is connected, `GOOGLE_REDIRECT_URI_PROD` (section 3).
 
 **Build the APK.** Needs Android Studio. Android's build tools have trouble with the space in this folder's name and with long
 paths, so build from a git clone with a short path, for example `C:\dev\tm`. Commit first; copy `mobile/.env` there too.

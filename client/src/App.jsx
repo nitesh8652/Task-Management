@@ -6,6 +6,7 @@ import { api, setSignedOutHandler } from './lib/api.js';
 import { SessionContext } from './lib/session.js';
 import { useLoad } from './lib/useLoad.js';
 import CalendarPage from './pages/CalendarPage.jsx';
+import ClientsPage from './pages/ClientsPage.jsx';
 import ChoresPage from './pages/ChoresPage.jsx';
 import ConnectionsPage from './pages/ConnectionsPage.jsx';
 import FollowupsPage from './pages/FollowupsPage.jsx';
@@ -37,6 +38,7 @@ function SignedIn({ user }) {
             <Route path="/inbox" element={<InboxPage onRead={reload} />} />
             <Route path="/followups" element={<FollowupsPage />} />
             <Route path="/notes" element={<NotesPage />} />
+            <Route path="/clients" element={<ClientsPage />} />
             <Route path="/chores" element={<ChoresPage />} />
             {user.role === 'admin' && <Route path="/team" element={<TeamPage />} />}
             <Route path="/connections" element={<ConnectionsPage />} />

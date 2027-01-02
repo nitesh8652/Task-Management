@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/server.js",
+    "dev": "node --watch src/server.js --dev",
     "start": "node src/server.js",
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },

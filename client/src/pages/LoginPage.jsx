@@ -29,7 +29,7 @@ export default function LoginPage({ needsSetup }) {
         <p className="mt-2 text-muted">
           {needsSetup
             ? 'You are the first one here. As admin you add the rest of the team.'
-            : 'Use the email or name, and the password, your admin gave you.'}
+            : 'Use your CRM email and password, or the login your admin gave you.'}
         </p>
         <form className="mt-8 space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           {needsSetup && (

@@ -29,7 +29,7 @@ export function createCrmRepository({ url }, fetch = globalThis.fetch) {
       const rows = await queryAll((after) => `
         SELECT s.St_id AS id, TRIM(COALESCE(b.name, t.name)) AS company, TRIM(l.name) AS lender,
           TRIM(CONCAT_WS(' ', m.FirstName, m.LastName)) AS owner, s.Praposal_status AS status,
-          s.Pending_with AS pendingWith, LEFT(s.Comment, 1500) AS comment, ${day('s.Next_followup_Date')} AS due,
+          s.borrower_id AS borrowerId, s.lender_id AS lenderId, s.Pending_with AS pendingWith, LEFT(s.Comment, 1500) AS comment, ${day('s.Next_followup_Date')} AS due,
           DATEDIFF(CURDATE(), s.Next_followup_Date) AS daysLate, ${day('s.lastupdate')} AS updatedOn
         FROM status_updates s
         LEFT JOIN borrowers b ON b.id = s.borrower_id
@@ -73,6 +73,19 @@ export function createCrmRepository({ url }, fetch = globalThis.fetch) {
         WHERE c.id > ${after} AND (c.emailAddress LIKE '%@%' OR c.mobileNumber <> '') ORDER BY c.id`);
       return (await Promise.all([of('borrowercontactdetailes', 'borrowers'), of('lendercontactdetailes', 'lenders')])).flat();
     },
+
+    /** Companies with the name of the team member who handles them (owner). */
+    borrowers: () => queryAll((after) => `
+      SELECT b.id, TRIM(b.name) AS name, TRIM(b.owner) AS owner, b.city, b.state, b.loanTypes, b.creditRating AS rating,
+        b.active_status AS activeStatus, b.focus_status AS focusStatus,
+        (SELECT ${day('MAX(d.last_discussion_date)')} FROM discussions d WHERE d.Borrowerid = b.id) AS spokenOn
+      FROM borrowers b WHERE b.id > ${after} AND COALESCE(b.isDeleted, 0) = 0 ORDER BY b.id`),
+    lenders: () => queryAll((after) => `
+      SELECT l.id, TRIM(l.name) AS name, TRIM(l.owner) AS owner, l.city, l.state, l.loanTypes, l.minCreditRating AS rating,
+        l.active_status AS activeStatus, l.focus_status AS focusStatus,
+        (SELECT ${day('MAX(d.last_discussion_date)')} FROM lender_discussions d WHERE d.lenderid = l.id) AS spokenOn
+      FROM lenders l WHERE l.id > ${after} AND COALESCE(l.isDeleted, 0) = 0 ORDER BY l.id`),
+
     team: () => query(`
       SELECT TRIM(CONCAT_WS(' ', FirstName, LastName)) AS name, TRIM(Email_address) AS email FROM teammembers`),
   };

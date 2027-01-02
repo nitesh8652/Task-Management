@@ -12,7 +12,7 @@ const DB_HELP = {
   ECONNREFUSED: 'MySQL is not running at DB_HOST:DB_PORT.',
 };
 
-const config = loadConfig();
+const config = loadConfig({ dev: process.argv.includes('--dev') });
 const { app, db, calendarService } = createApp(config);
 
 try {
@@ -27,7 +27,7 @@ app.listen(config.port, config.host, (err) => {
     console.error(`Could not start: ${err.message}`);
     process.exit(1);
   }
-  console.log(`API ready on http://localhost:${config.port}`);
+  console.log(`API ready on http://localhost:${config.port}, open the app at ${config.appUrl}`);
 });
 calendarService.kick();
 setInterval(calendarService.kick, CALENDAR_RETRY_MS);
